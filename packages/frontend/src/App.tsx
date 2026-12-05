@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import { readLanguage, translate, translateError, type Language, type Message } from "./i18n"
+
 type Format = "json" | "bpmn"
 type Technology = "manual" | "rules_api" | "rpa" | "classic_ml" | "ocr_llm_human_review" | "llm_assistant" | "template_automation" | "none"
 type Step = {
@@ -119,9 +121,17 @@ function getTotals(steps: Step[], overrides: Overrides, volume: number, hourlyCo
   return { active, waiting, cycle: active + waiting, monthlyHours, monthlyCost: monthlyHours * hourlyCost }
 }
 
-const formatNumber = (value: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value)
-
 export function App() {
+  const [language, setLanguage] = useState<Language>(readLanguage)
+  const t = (text: string, values?: Message["values"]) => translate(language, text, values)
+  const errorText = (message: string) => translateError(language, message)
+  const formatNumber = (value: number) => new Intl.NumberFormat(language === "ru" ? "ru-RU" : "en-US", { maximumFractionDigits: 2 }).format(value)
+  useEffect(() => {
+    window.document.documentElement.lang = language
+    window.document.title = translate(language, "Process Architect · Prototype")
+    try { localStorage.setItem("process-architect-language", language) } catch { /* Storage may be disabled. */ }
+  }, [language])
+
   const queryClient = useQueryClient()
   const [tunnelUrl, setTunnelUrl] = useState("")
   const [sessionToken, setSessionToken] = useState("")
@@ -131,7 +141,7 @@ export function App() {
   const [overrides, setOverrides] = useState<Overrides>({})
   const [jobId, setJobId] = useState<string | null>(null)
   const [disclosureOpen, setDisclosureOpen] = useState(false)
-  const [notice, setNotice] = useState("Choose a JSON or BPMN file to begin.")
+  const [notice, setNotice] = useState<Message>({ text: "Choose a JSON or BPMN file to begin." })
   const [fileError, setFileError] = useState("")
 
   const configQuery = useQuery({
@@ -154,7 +164,7 @@ export function App() {
     onSuccess: () => {
       setSessionToken("")
       setTokenConfigured(true)
-      setNotice("Colab session settings saved in backend memory.")
+      setNotice({ text: "Colab session settings saved in backend memory." })
       void queryClient.invalidateQueries({ queryKey: ["tunnel-config"] })
     }
   })
@@ -166,7 +176,7 @@ export function App() {
     }),
     onSuccess: ({ job_id }) => {
       setJobId(job_id)
-      setNotice(`Analysis job ${job_id} submitted. Results are checked every four seconds.`)
+      setNotice({ text: "Analysis job {id} submitted. Results are checked every four seconds.", values: { id: job_id } })
     }
   })
 
@@ -178,8 +188,8 @@ export function App() {
   })
 
   useEffect(() => {
-    if (jobQuery.data?.status === "completed") setNotice("Analysis completed. Review proposals before applying them to To-Be.")
-    if (jobQuery.data?.status === "failed") setNotice(`Analysis failed: ${jobQuery.data.error ?? "Unknown model error."}`)
+    if (jobQuery.data?.status === "completed") setNotice({ text: "Analysis completed. Review proposals before applying them to To-Be." })
+    if (jobQuery.data?.status === "failed") setNotice({ text: "Analysis failed: {error}", values: { error: jobQuery.data.error ?? "Unknown model error." } })
   }, [jobQuery.data])
 
   const onFile = async (file?: File) => {
@@ -202,7 +212,7 @@ export function App() {
       setDocument({ fileName: file.name, format: parsed.format, content })
       setProcess(parsed.process)
       setOverrides(nextOverrides)
-      setNotice(`${file.name} loaded locally. Nothing is sent until you confirm the disclosure.`)
+      setNotice({ text: "{file} loaded locally. Nothing is sent until you confirm the disclosure.", values: { file: file.name } })
     } catch (error) {
       setFileError(error instanceof Error ? error.message : "Could not read the file.")
     }
@@ -218,7 +228,7 @@ export function App() {
 
   const updateOverride = (stepId: string, patch: Partial<Override>) => {
     setOverrides((current) => ({ ...current, [stepId]: { ...current[stepId], ...patch } }))
-    setNotice(`To-Be assumptions updated for ${stepId}. The As-Is baseline is unchanged.`)
+    setNotice({ text: "To-Be assumptions updated for {step}. The As-Is baseline is unchanged.", values: { step: stepId } })
   }
 
   const applyRecommendation = (recommendation: Recommendation) => {
@@ -231,7 +241,7 @@ export function App() {
       waitingAssumption: recommendation.waitingAssumption ?? "",
       humanControl: recommendation.humanControl ?? ""
     })
-    setNotice(`Applied ${recommendation.methodName} to the local To-Be scenario for ${step.name}. Times were not changed.`)
+    setNotice({ text: "Applied {method} to the local To-Be scenario for {step}. Times were not changed.", values: { method: recommendation.methodName, step: step.name } })
   }
 
   const canSend = Boolean(document && tunnelUrl && (sessionToken.trim() || tokenConfigured) && !analyzeMutation.isPending)
@@ -241,69 +251,78 @@ export function App() {
       <header className="topbar">
         <div className="brand-mark">PA</div>
         <div>
-          <div className="eyebrow">AI PROCESS ARCHITECT · PROTOTYPE</div>
-          <h1>Process improvement, with the evidence in view.</h1>
-          <p className="subtitle">A throwaway integration prototype for local analysis handoff to an AirLLM agent running in Google Colab.</p>
+          <div className="eyebrow">{t("AI PROCESS ARCHITECT · PROTOTYPE")}</div>
+          <h1>{t("Process improvement, with the evidence in view.")}</h1>
+          <p className="subtitle">{t("A throwaway integration prototype for local analysis handoff to an AirLLM agent running in Google Colab.")}</p>
         </div>
-        <span className="prototype-badge">Prototype</span>
+        <div className="header-controls">
+          <label className="language-switch">
+            <span>{t("Language")}</span>
+            <select aria-label={t("Language")} value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
+              <option value="ru">Русский</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <span className="prototype-badge">{t("Prototype")}</span>
+        </div>
       </header>
 
       <section className="question-banner">
         <span className="banner-dot" />
-        <div><strong>Question this prototype tests</strong><br />Can an analyst submit an asynchronous AI review through a temporary free tunnel, then apply a recommendation to a separate To-Be scenario without changing As-Is?</div>
+        <div><strong>{t("Question this prototype tests")}</strong><br />{t("Can an analyst submit an asynchronous AI review through a temporary free tunnel, then apply a recommendation to a separate To-Be scenario without changing As-Is?")}</div>
       </section>
 
       <div className="layout">
         <section className="main-column">
           <section className="panel process-panel">
             <div className="section-heading">
-              <div><div className="eyebrow">01 · INPUT</div><h2>Choose a process</h2></div>
-              <span className={`format-pill ${document ? "active" : ""}`}>{document ? document.format.toUpperCase() : "No file"}</span>
+              <div><div className="eyebrow">{t("01 · INPUT")}</div><h2>{t("Choose a process")}</h2></div>
+              <span className={`format-pill ${document ? "active" : ""}`}>{document ? document.format.toUpperCase() : t("No file")}</span>
             </div>
-            <p className="muted">The file stays in this browser until you confirm the AI disclosure. JSON uses the supplied MVP fields; BPMN/XML is sent as text for analysis.</p>
+            <p className="muted">{t("The file stays in this browser until you confirm the AI disclosure. JSON uses the supplied MVP fields; BPMN/XML is sent as text for analysis.")}</p>
             <label className="file-drop">
               <input type="file" accept=".json,.bpmn,.xml,application/json,application/xml,text/xml" onChange={(event) => void onFile(event.target.files?.[0])} />
               <span className="upload-icon">↑</span>
-              <span><strong>{document ? document.fileName : "Select JSON or BPMN 2.0 XML"}</strong><small>Max 100,000 characters · try Test data/processes/P001.json</small></span>
-              <span className="choose-button">Browse</span>
+              <span><strong>{document ? document.fileName : t("Select JSON or BPMN 2.0 XML")}</strong><small>{t("Max 100,000 characters · try Test data/processes/P001.json")}</small></span>
+              <span className="choose-button">{t("Browse")}</span>
             </label>
-            {fileError && <p className="error-text">{fileError}</p>}
-            {process && <div className="process-summary"><strong>{process.name}</strong><span>{process.steps.length} steps · As-Is snapshot kept separate from To-Be</span></div>}
-            {process && <ol className="step-list">{process.steps.map((step) => <li key={step.step_id}><span className="step-index">{step.step_id}</span><span>{step.name}<small>{step.role ?? "Task"} · {step.automation_policy ?? "allow"}</small></span></li>)}</ol>}
+            {fileError && <p className="error-text">{errorText(fileError)}</p>}
+            {process && <div className="process-summary"><strong>{process.name}</strong><span>{process.steps.length} {t("steps · As-Is snapshot kept separate from To-Be")}</span></div>}
+            {process && <ol className="step-list">{process.steps.map((step) => <li key={step.step_id}><span className="step-index">{step.step_id}</span><span>{step.name}<small>{step.role ?? t("Task")} · {t(step.automation_policy ?? "allow")}</small></span></li>)}</ol>}
           </section>
 
           <section className="panel result-panel">
             <div className="section-heading">
-              <div><div className="eyebrow">02 · ANALYSIS</div><h2>AI findings</h2></div>
-              <span className={`job-pill ${jobQuery.data?.status ?? "idle"}`}>{jobQuery.data?.status ?? (analyzeMutation.isPending ? "submitting" : "idle")}</span>
+              <div><div className="eyebrow">{t("02 · ANALYSIS")}</div><h2>{t("AI findings")}</h2></div>
+              <span className={`job-pill ${jobQuery.data?.status ?? "idle"}`}>{t(jobQuery.data?.status ?? (analyzeMutation.isPending ? "submitting" : "idle"))}</span>
             </div>
-            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>Findings will appear here</strong><span>Save a Colab session, choose a process, then run the disclosed AI analysis.</span></div>}
-            {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>AirLLM is reviewing the process</strong><span>The notebook loads the model on the first request. This may take a few minutes.</span></div></div>}
-            {jobQuery.isError && <div className="error-box"><strong>Could not reach the Colab session.</strong><span>{jobQuery.error.message}</span><small>Confirm the notebook cell is still running and update the URL if the session restarted.</small></div>}
-            {jobQuery.data?.status === "failed" && <div className="error-box"><strong>The AI job failed.</strong><span>{jobQuery.data.error}</span><small>Local process data and the To-Be scenario are still available.</small></div>}
+            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>{t("Findings will appear here")}</strong><span>{t("Save a Colab session, choose a process, then run the disclosed AI analysis.")}</span></div>}
+            {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>{t("AirLLM is reviewing the process")}</strong><span>{t("The notebook loads the model on the first request. This may take a few minutes.")}</span></div></div>}
+            {jobQuery.isError && <div className="error-box"><strong>{t("Could not reach the Colab session.")}</strong><span>{errorText(jobQuery.error.message ?? "Unknown model error.")}</span><small>{t("Confirm the notebook cell is still running and update the URL if the session restarted.")}</small></div>}
+            {jobQuery.data?.status === "failed" && <div className="error-box"><strong>{t("The AI job failed.")}</strong><span>{errorText(jobQuery.data.error ?? "Unknown model error.")}</span><small>{t("Local process data and the To-Be scenario are still available.")}</small></div>}
             {result && <>
               <div className="analysis-summary"><span className="summary-icon">✦</span><p>{result.summary}</p></div>
-              <h3 className="subhead">Process signals <span>{result.issues.length}</span></h3>
-              {result.issues.length === 0 && <p className="muted">No material issues were returned for this process.</p>}
+              <h3 className="subhead">{t("Process signals")}<span>{result.issues.length}</span></h3>
+              {result.issues.length === 0 && <p className="muted">{t("No material issues were returned for this process.")}</p>}
               <div className="issue-list">{result.issues.map((issue) => <article className="issue-card" key={issue.id}>
-                <div className="issue-top"><span className={`severity ${issue.severity}`}>{issue.severity}</span><span className="issue-step">{issue.stepId ?? "Process-wide"}</span></div>
-                <h3>{issue.title}</h3><p>{issue.signal}</p><small>Observed: {issue.evidence}</small>
+                <div className="issue-top"><span className={`severity ${issue.severity}`}>{t(issue.severity)}</span><span className="issue-step">{issue.stepId ?? t("Process-wide")}</span></div>
+                <h3>{issue.title}</h3><p>{issue.signal}</p><small>{t("Observed:")} {issue.evidence}</small>
               </article>)}</div>
-              <h3 className="subhead">Improvement proposals <span>{result.recommendations.length}</span></h3>
-              {result.recommendations.length === 0 && <p className="muted">No change is a valid outcome when the available evidence does not justify a proposal.</p>}
+              <h3 className="subhead">{t("Improvement proposals")}<span>{result.recommendations.length}</span></h3>
+              {result.recommendations.length === 0 && <p className="muted">{t("No change is a valid outcome when the available evidence does not justify a proposal.")}</p>}
               <div className="recommendation-list">{result.recommendations.map((recommendation) => {
                 const step = process?.steps.find((item) => item.step_id === recommendation.stepId)
                 const violatesPolicy = step?.automation_policy === "manual_only" && !["manual", "none"].includes(recommendation.technology)
                 const missingHumanControl = step?.automation_policy === "human_review" && recommendation.technology !== "manual" && recommendation.technology !== "none" && !recommendation.humanControl
                 return <article className="recommendation-card" key={recommendation.id}>
-                  <div className="rec-heading"><span className="rec-icon">↗</span><div><span className="eyebrow">{recommendation.methodName}</span><h3>{step?.name ?? recommendation.stepId}</h3></div><span className="technology-tag">{technologies.find((item) => item.value === recommendation.technology)?.label}</span></div>
+                  <div className="rec-heading"><span className="rec-icon">↗</span><div><span className="eyebrow">{recommendation.methodName}</span><h3>{step?.name ?? recommendation.stepId}</h3></div><span className="technology-tag">{t(technologies.find((item) => item.value === recommendation.technology)?.label ?? recommendation.technology)}</span></div>
                   <p>{recommendation.rationale}</p>
-                  <div className="rec-meta"><strong>Limit</strong><span>{recommendation.limitation}</span></div>
-                  {recommendation.humanControl && <div className="rec-meta"><strong>Human control</strong><span>{recommendation.humanControl}</span></div>}
-                  {violatesPolicy && <p className="error-text">This conflicts with the step’s manual_only policy and cannot be applied.</p>}
-                  {missingHumanControl && <p className="error-text">Add a concrete human check before applying this human_review recommendation.</p>}
+                  <div className="rec-meta"><strong>{t("Limit")}</strong><span>{recommendation.limitation}</span></div>
+                  {recommendation.humanControl && <div className="rec-meta"><strong>{t("Human control")}</strong><span>{recommendation.humanControl}</span></div>}
+                  {violatesPolicy && <p className="error-text">{t("This conflicts with the step’s manual_only policy and cannot be applied.")}</p>}
+                  {missingHumanControl && <p className="error-text">{t("Add a concrete human check before applying this human_review recommendation.")}</p>}
                   <button className="apply-button" disabled={!step || violatesPolicy || missingHumanControl} onClick={() => applyRecommendation(recommendation)}>
-                    {overrides[recommendation.stepId]?.technology === recommendation.technology && overrides[recommendation.stepId]?.rationale.startsWith(recommendation.methodName) ? "Applied to To-Be" : "Apply to To-Be"}
+                    {overrides[recommendation.stepId]?.technology === recommendation.technology && overrides[recommendation.stepId]?.rationale.startsWith(recommendation.methodName) ? t("Applied to To-Be") : t("Apply to To-Be")}
                   </button>
                 </article>
               })}</div>
@@ -313,78 +332,78 @@ export function App() {
 
         <aside className="side-column">
           <section className="panel connection-panel">
-            <div className="section-heading"><div><div className="eyebrow">COLAB SESSION</div><h2>AI connection</h2></div><span className={`connection-indicator ${tunnelUrl && (sessionToken.trim() || tokenConfigured) ? "configured" : ""}`} /></div>
-            <label className="field-label" htmlFor="tunnel-url">Quick Tunnel URL</label>
+            <div className="section-heading"><div><div className="eyebrow">{t("COLAB SESSION")}</div><h2>{t("AI connection")}</h2></div><span className={`connection-indicator ${tunnelUrl && (sessionToken.trim() || tokenConfigured) ? "configured" : ""}`} /></div>
+            <label className="field-label" htmlFor="tunnel-url">{t("Quick Tunnel URL")}</label>
             <input id="tunnel-url" className="text-input" placeholder="https://words.trycloudflare.com" value={tunnelUrl} onChange={(event) => setTunnelUrl(event.target.value)} />
-            <label className="field-label" htmlFor="session-token">One-session token</label>
-            <input id="session-token" className="text-input" type="password" placeholder={tokenConfigured ? "Using backend environment token" : "Paste token printed by Colab"} value={sessionToken} onChange={(event) => setSessionToken(event.target.value)} />
-            <button className="secondary-button full" onClick={() => configMutation.mutate()} disabled={configMutation.isPending || !tunnelUrl.trim()}>{configMutation.isPending ? "Saving…" : "Save session"}</button>
-            {configMutation.isError && <p className="error-text">{configMutation.error.message}</p>}
-            {configMutation.isSuccess && <p className="success-text">Session settings saved in memory.</p>}
-            <div className="connection-note"><span>i</span><p>Colab prints a new URL and token each session. Keep its notebook cell running while you analyze.</p></div>
+            <label className="field-label" htmlFor="session-token">{t("One-session token")}</label>
+            <input id="session-token" className="text-input" type="password" placeholder={tokenConfigured ? t("Using backend environment token") : t("Paste token printed by Colab")} value={sessionToken} onChange={(event) => setSessionToken(event.target.value)} />
+            <button className="secondary-button full" onClick={() => configMutation.mutate()} disabled={configMutation.isPending || !tunnelUrl.trim()}>{configMutation.isPending ? "Saving…" : t("Save session")}</button>
+            {configMutation.isError && <p className="error-text">{errorText(configMutation.error.message ?? "Unknown model error.")}</p>}
+            {configMutation.isSuccess && <p className="success-text">{t("Session settings saved in memory.")}</p>}
+            <div className="connection-note"><span>i</span><p>{t("Colab prints a new URL and token each session. Keep its notebook cell running while you analyze.")}</p></div>
           </section>
 
           <section className="panel action-panel">
-            <div className="eyebrow">READY WHEN YOU ARE</div>
-            <h2>Run AI analysis</h2>
-            <p className="muted">A background job starts in Colab. This app checks status every four seconds.</p>
+            <div className="eyebrow">{t("READY WHEN YOU ARE")}</div>
+            <h2>{t("Run AI analysis")}</h2>
+            <p className="muted">{t("A background job starts in Colab. This app checks status every four seconds.")}</p>
             <button className="primary-button full" disabled={!canSend} onClick={() => setDisclosureOpen(true)}>
-              {analyzeMutation.isPending ? "Submitting…" : "Review disclosure & analyze"}<span>→</span>
+              {analyzeMutation.isPending ? "Submitting…" : t("Review disclosure & analyze")}<span>→</span>
             </button>
-            {analyzeMutation.isError && <p className="error-text">{analyzeMutation.error.message}</p>}
-            <div className="current-state"><div className="state-header"><span className="state-live" /> Current state</div><p>{notice}</p>{jobId && <small>Job ID · {jobId}</small>}</div>
+            {analyzeMutation.isError && <p className="error-text">{errorText(analyzeMutation.error.message ?? "Unknown model error.")}</p>}
+            <div className="current-state"><div className="state-header"><span className="state-live" />{t("Current state")}</div><p>{t(notice.text, notice.values)}</p>{jobId && <small>{t("Job ID ·")}{jobId}</small>}</div>
           </section>
 
           {process && <section className="panel tobe-panel">
-            <div className="section-heading"><div><div className="eyebrow">03 · SCENARIO</div><h2>To-Be simulation</h2></div><span className="format-pill active">Editable</span></div>
-            <p className="muted">Applied proposals change this separate scenario. The uploaded As-Is snapshot remains untouched.</p>
+            <div className="section-heading"><div><div className="eyebrow">{t("03 · SCENARIO")}</div><h2>{t("To-Be simulation")}</h2></div><span className="format-pill active">{t("Editable")}</span></div>
+            <p className="muted">{t("Applied proposals change this separate scenario. The uploaded As-Is snapshot remains untouched.")}</p>
             <div className="override-list">{process.steps.map((step) => {
               const value = overrides[step.step_id]
               const choices = step.automation_policy === "manual_only" ? technologies.filter((item) => item.value === "manual" || item.value === "none") : technologies
               return <article className="override-row" key={step.step_id}>
-                <div className="override-title"><strong>{step.name}</strong><small>{step.step_id} · {step.automation_policy ?? "allow"}</small></div>
-                <label className="field-label">Technology</label>
+                <div className="override-title"><strong>{step.name}</strong><small>{step.step_id} · {t(step.automation_policy ?? "allow")}</small></div>
+                <label className="field-label">{t("Technology")}</label>
                 <select className="text-input" value={value.technology} onChange={(event) => updateOverride(step.step_id, { technology: event.target.value as Technology })}>
-                  {choices.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
+                  {choices.map((item) => <option value={item.value} key={item.value}>{t(item.label)}</option>)}
                 </select>
                 <div className="time-fields">
-                  <label><span>Active min</span><input type="number" min="0" step="0.1" value={value.processingMin ?? ""} placeholder="—" onChange={(event) => updateOverride(step.step_id, { processingMin: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-                  <label><span>Waiting min</span><input type="number" min="0" step="0.1" value={value.waitingMin ?? ""} placeholder="—" onChange={(event) => updateOverride(step.step_id, { waitingMin: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+                  <label><span>{t("Active min")}</span><input type="number" min="0" step="0.1" value={value.processingMin ?? ""} placeholder="—" onChange={(event) => updateOverride(step.step_id, { processingMin: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+                  <label><span>{t("Waiting min")}</span><input type="number" min="0" step="0.1" value={value.waitingMin ?? ""} placeholder="—" onChange={(event) => updateOverride(step.step_id, { waitingMin: event.target.value === "" ? null : Number(event.target.value) })} /></label>
                 </div>
-                <label className="field-label">Effect assumption (active time)</label>
-                <input className="text-input" value={value.processingAssumption} onChange={(event) => updateOverride(step.step_id, { processingAssumption: event.target.value })} placeholder="Why would active time change?" />
-                <label className="field-label">Effect assumption (waiting time)</label>
-                <input className="text-input" value={value.waitingAssumption} onChange={(event) => updateOverride(step.step_id, { waitingAssumption: event.target.value })} placeholder="Why would queue time change?" />
+                <label className="field-label">{t("Effect assumption (active time)")}</label>
+                <input className="text-input" value={value.processingAssumption} onChange={(event) => updateOverride(step.step_id, { processingAssumption: event.target.value })} placeholder={t("Why would active time change?")} />
+                <label className="field-label">{t("Effect assumption (waiting time)")}</label>
+                <input className="text-input" value={value.waitingAssumption} onChange={(event) => updateOverride(step.step_id, { waitingAssumption: event.target.value })} placeholder={t("Why would queue time change?")} />
                 {step.automation_policy === "human_review" && value.technology !== "manual" && value.technology !== "none" && <>
-                  <label className="field-label">Required human check</label>
-                  <input className="text-input" value={value.humanControl} onChange={(event) => updateOverride(step.step_id, { humanControl: event.target.value })} placeholder="Who checks or confirms the result?" />
+                  <label className="field-label">{t("Required human check")}</label>
+                  <input className="text-input" value={value.humanControl} onChange={(event) => updateOverride(step.step_id, { humanControl: event.target.value })} placeholder={t("Who checks or confirms the result?")} />
                 </>}
-                {value.humanControl && <div className="human-control"><strong>Human control</strong><span>{value.humanControl}</span></div>}
-                <div className="override-rationale">{value.rationale}</div>
+                {value.humanControl && <div className="human-control"><strong>{t("Human control")}</strong><span>{value.humanControl}</span></div>}
+                <div className="override-rationale">{t(value.rationale)}</div>
               </article>
             })}</div>
             {asIsTotals && toBeTotals ? <>
-              <div className="metric-title">As-Is vs To-Be · expected linear totals</div>
+              <div className="metric-title">{t("As-Is vs To-Be · expected linear totals")}</div>
               <div className="metrics-table">
-                <div className="metric-head"><span>Metric</span><span>As-Is</span><span>To-Be</span></div>
-                {[["Active min", asIsTotals.active, toBeTotals.active], ["Waiting min", asIsTotals.waiting, toBeTotals.waiting], ["Cycle min", asIsTotals.cycle, toBeTotals.cycle], ["Labor hours / mo", asIsTotals.monthlyHours, toBeTotals.monthlyHours], ["Labor cost / mo", asIsTotals.monthlyCost, toBeTotals.monthlyCost]].map(([label, before, after]) => <div className="metric-row" key={String(label)}><span>{label}</span><strong>{formatNumber(Number(before))}</strong><strong>{formatNumber(Number(after))}</strong></div>)}
+                <div className="metric-head"><span>{t("Metric")}</span><span>As-Is</span><span>To-Be</span></div>
+                {[["Active min", asIsTotals.active, toBeTotals.active], ["Waiting min", asIsTotals.waiting, toBeTotals.waiting], ["Cycle min", asIsTotals.cycle, toBeTotals.cycle], ["Labor hours / mo", asIsTotals.monthlyHours, toBeTotals.monthlyHours], ["Labor cost / mo", asIsTotals.monthlyCost, toBeTotals.monthlyCost]].map(([label, before, after]) => <div className="metric-row" key={String(label)}><span>{t(String(label))}</span><strong>{formatNumber(Number(before))}</strong><strong>{formatNumber(Number(after))}</strong></div>)}
               </div>
-              <p className="formula-note">Cycle = active + waiting. Monthly labor hours = volume × active / 60; cost = hours × hourly rate. Error rate is diagnostic only. Numeric changes are editable hypotheses.</p>
-            </> : <div className="formula-note">This BPMN file has no timing fields for the supplied KPI formulas. Technology choices are kept in the To-Be draft; import a JSON process with timing values to see the linear calculator.</div>}
+              <p className="formula-note">{t("Cycle = active + waiting. Monthly labor hours = volume × active / 60; cost = hours × hourly rate. Error rate is diagnostic only. Numeric changes are editable hypotheses.")}</p>
+            </> : <div className="formula-note">{t("This BPMN file has no timing fields for the supplied KPI formulas. Technology choices are kept in the To-Be draft; import a JSON process with timing values to see the linear calculator.")}</div>}
           </section>}
         </aside>
       </div>
 
-      <footer>Prototype path · local TypeScript app → Cloudflare Quick Tunnel → Google Colab · no results are persisted</footer>
+      <footer>{t("Prototype path · local TypeScript app → Cloudflare Quick Tunnel → Google Colab · no results are persisted")}</footer>
 
       {disclosureOpen && document && <div className="modal-backdrop" role="presentation">
         <section className="disclosure-modal" role="dialog" aria-modal="true" aria-labelledby="disclosure-title">
           <div className="modal-icon">!</div>
-          <div className="eyebrow">EXTERNAL AI ANALYSIS</div>
-          <h2 id="disclosure-title">This process will leave your local app.</h2>
-          <p>The complete contents of <strong>{document.fileName}</strong> will be sent over HTTPS through Cloudflare to the external Google Colab notebook session configured above. The Colab job and result are held in memory until that session ends.</p>
-          <p className="modal-warning">Anyone who obtains the temporary tunnel URL and session token can call that notebook while it is running. Use synthetic or approved data for this prototype.</p>
-          <div className="modal-actions"><button className="secondary-button" onClick={() => setDisclosureOpen(false)}>Cancel</button><button className="primary-button" onClick={() => { setDisclosureOpen(false); analyzeMutation.mutate(document) }}>Send process for analysis <span>→</span></button></div>
+          <div className="eyebrow">{t("EXTERNAL AI ANALYSIS")}</div>
+          <h2 id="disclosure-title">{t("This process will leave your local app.")}</h2>
+          <p>{t("The complete contents of")} <strong>{document.fileName}</strong> {t("will be sent over HTTPS through Cloudflare to the external Google Colab notebook session configured above. The Colab job and result are held in memory until that session ends.")}</p>
+          <p className="modal-warning">{t("Anyone who obtains the temporary tunnel URL and session token can call that notebook while it is running. Use synthetic or approved data for this prototype.")}</p>
+          <div className="modal-actions"><button className="secondary-button" onClick={() => setDisclosureOpen(false)}>{t("Cancel")}</button><button className="primary-button" onClick={() => { setDisclosureOpen(false); analyzeMutation.mutate(document) }}>{t("Send process for analysis")}<span>→</span></button></div>
         </section>
       </div>}
     </main>
