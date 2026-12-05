@@ -1,8 +1,8 @@
-"""Throwaway Kaggle endpoint for the AI Process Architect integration prototype.
+"""Throwaway hosted-notebook endpoint for the AI Process Architect prototype.
 
-Run after installing kaggle/requirements.txt. This starts FastAPI on loopback and
+Run after installing inference/requirements.txt. This starts FastAPI on loopback and
 publishes it through a temporary Cloudflare Quick Tunnel. Jobs/results stay in
-memory and disappear when the Kaggle session ends.
+memory and disappear when the notebook session ends.
 """
 
 from __future__ import annotations
@@ -27,10 +27,14 @@ from pydantic import BaseModel, Field
 HOST = "127.0.0.1"
 PORT = 8000
 MAX_CONTENT_CHARS = 100_000
-MODEL_ID = os.environ.get("AIRLLM_MODEL_ID", "Qwen/Qwen3.8-Flash-Next")
-COMPRESSION = os.environ.get("AIRLLM_COMPRESSION", "4bit")
-SESSION_TOKEN = os.environ.get("KAGGLE_TUNNEL_TOKEN") or secrets.token_urlsafe(24)
-CLOUDFLARED_PATH = Path("/kaggle/working/cloudflared")
+MODEL_ID = os.environ.get("AIRLLM_MODEL_ID", "unsloth/Meta-Llama-3.1-405B-Instruct-bnb-4bit")
+COMPRESSION = os.environ.get("AIRLLM_COMPRESSION", "none").lower()
+SESSION_TOKEN = (
+    os.environ.get("AI_TUNNEL_TOKEN")
+    or os.environ.get("KAGGLE_TUNNEL_TOKEN")
+    or secrets.token_urlsafe(24)
+)
+CLOUDFLARED_PATH = Path(os.environ.get("CLOUDFLARED_PATH", "/content/cloudflared"))
 CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
 
 
@@ -88,7 +92,7 @@ model: Any = None
 
 def require_session_token(x_session_token: str | None) -> None:
     if not x_session_token or not secrets.compare_digest(x_session_token, SESSION_TOKEN):
-        raise HTTPException(status_code=401, detail="Invalid Kaggle session token.")
+        raise HTTPException(status_code=401, detail="Invalid notebook session token.")
 
 
 @app.get("/health")
@@ -112,7 +116,7 @@ def status(job_id: str, x_session_token: str | None = Header(default=None)) -> d
     with jobs_lock:
         job = jobs.get(job_id)
         if job is None:
-            raise HTTPException(status_code=404, detail="Analysis job was not found in this Kaggle session.")
+            raise HTTPException(status_code=404, detail="Analysis job was not found in this notebook session.")
         return job.dict(exclude_none=True)
 
 
@@ -125,7 +129,7 @@ def get_model() -> Any:
             import torch
 
             if not torch.cuda.is_available():
-                raise RuntimeError("Enable a Kaggle GPU accelerator before starting the AirLLM server.")
+                raise RuntimeError("Enable a GPU accelerator before starting the AirLLM server.")
             from airllm import AutoModel
 
             options: dict[str, Any] = {"delete_original": True}
@@ -233,8 +237,8 @@ def wait_for_server() -> None:
 
 
 def run_tunnel(cloudflared: Path) -> None:
-    print(f"Kaggle session token: {SESSION_TOKEN}", flush=True)
-    print("Copy the token and the generated URL into the local app.", flush=True)
+    print(f"AI session token: {SESSION_TOKEN}", flush=True)
+    print("Copy the token and generated URL into the local app.", flush=True)
     process = subprocess.Popen(
         [str(cloudflared), "tunnel", "--url", f"http://{HOST}:{PORT}"],
         stdout=subprocess.PIPE,
@@ -274,7 +278,7 @@ def main() -> None:
     server_thread.start()
     wait_for_server()
     print(f"FastAPI listening on http://{HOST}:{PORT}", flush=True)
-    print(f"AirLLM model: {MODEL_ID} (compression={COMPRESSION})", flush=True)
+    print(f"AirLLM model: {MODEL_ID} (extra compression={COMPRESSION})", flush=True)
     print("The model loads on the first analysis request.", flush=True)
     run_tunnel(cloudflared)
 

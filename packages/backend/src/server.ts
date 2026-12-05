@@ -6,15 +6,15 @@ import {
 } from "./contracts.js"
 import {
   InvalidTunnelUrl,
-  KaggleTunnelClient,
+  TunnelClient,
   TunnelResponseError,
   TunnelTimeout,
   TunnelUnreachable,
-  makeKaggleTunnelClient
-} from "./kaggle-tunnel-client.js"
+  makeTunnelClient
+} from "./tunnel-client.js"
 
-const { layer } = makeKaggleTunnelClient()
-const kaggle = Effect.runSync(Effect.provide(KaggleTunnelClient, layer))
+const { layer } = makeTunnelClient()
+const tunnel = Effect.runSync(Effect.provide(TunnelClient, layer))
 const HOST = "127.0.0.1"
 const PORT = Number(process.env.BACKEND_PORT ?? 3001)
 const MAX_BODY_BYTES = 3 * 1024 * 1024
@@ -56,13 +56,13 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${HOST}:${PORT}`}`)
 
   if (req.method === "GET" && url.pathname === "/api/ai/config") {
-    return send(res, 200, kaggle.getConfig())
+    return send(res, 200, tunnel.getConfig())
   }
 
   if (req.method === "PUT" && url.pathname === "/api/ai/config") {
     try {
       const config = Schema.decodeUnknownSync(TunnelConfigSchema)(await readJson(req))
-      const saved = await runEffect(kaggle.setConfig(config))
+      const saved = await runEffect(tunnel.setConfig(config))
       return send(res, 200, saved)
     } catch (error) {
       return reportError(res, error)
@@ -72,7 +72,7 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST" && url.pathname === "/api/ai/analyze") {
     try {
       const input = Schema.decodeUnknownSync(AnalyzeRequestSchema)(await readJson(req))
-      const accepted = await runEffect(kaggle.submit(input))
+      const accepted = await runEffect(tunnel.submit(input))
       return send(res, 202, accepted)
     } catch (error) {
       return reportError(res, error)
@@ -82,7 +82,7 @@ const server = createServer(async (req, res) => {
   const statusMatch = url.pathname.match(/^\/api\/ai\/status\/([^/]+)$/)
   if (req.method === "GET" && statusMatch) {
     try {
-      const result = await runEffect(kaggle.status(decodeURIComponent(statusMatch[1])))
+      const result = await runEffect(tunnel.status(decodeURIComponent(statusMatch[1])))
       return send(res, 200, result)
     } catch (error) {
       return reportError(res, error)

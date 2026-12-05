@@ -154,7 +154,7 @@ export function App() {
     onSuccess: () => {
       setSessionToken("")
       setTokenConfigured(true)
-      setNotice("Kaggle session settings saved in backend memory.")
+      setNotice("Colab session settings saved in backend memory.")
       void queryClient.invalidateQueries({ queryKey: ["tunnel-config"] })
     }
   })
@@ -243,7 +243,7 @@ export function App() {
         <div>
           <div className="eyebrow">AI PROCESS ARCHITECT · PROTOTYPE</div>
           <h1>Process improvement, with the evidence in view.</h1>
-          <p className="subtitle">A throwaway integration prototype for local analysis handoff to a Kaggle-hosted AirLLM agent.</p>
+          <p className="subtitle">A throwaway integration prototype for local analysis handoff to an AirLLM agent running in Google Colab.</p>
         </div>
         <span className="prototype-badge">Prototype</span>
       </header>
@@ -277,9 +277,9 @@ export function App() {
               <div><div className="eyebrow">02 · ANALYSIS</div><h2>AI findings</h2></div>
               <span className={`job-pill ${jobQuery.data?.status ?? "idle"}`}>{jobQuery.data?.status ?? (analyzeMutation.isPending ? "submitting" : "idle")}</span>
             </div>
-            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>Findings will appear here</strong><span>Save a Kaggle session, choose a process, then run the disclosed AI analysis.</span></div>}
+            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>Findings will appear here</strong><span>Save a Colab session, choose a process, then run the disclosed AI analysis.</span></div>}
             {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>AirLLM is reviewing the process</strong><span>The notebook loads the model on the first request. This may take a few minutes.</span></div></div>}
-            {jobQuery.isError && <div className="error-box"><strong>Could not reach the Kaggle session.</strong><span>{jobQuery.error.message}</span><small>Confirm the notebook cell is still running and update the URL if the session restarted.</small></div>}
+            {jobQuery.isError && <div className="error-box"><strong>Could not reach the Colab session.</strong><span>{jobQuery.error.message}</span><small>Confirm the notebook cell is still running and update the URL if the session restarted.</small></div>}
             {jobQuery.data?.status === "failed" && <div className="error-box"><strong>The AI job failed.</strong><span>{jobQuery.data.error}</span><small>Local process data and the To-Be scenario are still available.</small></div>}
             {result && <>
               <div className="analysis-summary"><span className="summary-icon">✦</span><p>{result.summary}</p></div>
@@ -313,21 +313,21 @@ export function App() {
 
         <aside className="side-column">
           <section className="panel connection-panel">
-            <div className="section-heading"><div><div className="eyebrow">KAGGLE SESSION</div><h2>AI connection</h2></div><span className={`connection-indicator ${tunnelUrl && (sessionToken.trim() || tokenConfigured) ? "configured" : ""}`} /></div>
+            <div className="section-heading"><div><div className="eyebrow">COLAB SESSION</div><h2>AI connection</h2></div><span className={`connection-indicator ${tunnelUrl && (sessionToken.trim() || tokenConfigured) ? "configured" : ""}`} /></div>
             <label className="field-label" htmlFor="tunnel-url">Quick Tunnel URL</label>
             <input id="tunnel-url" className="text-input" placeholder="https://words.trycloudflare.com" value={tunnelUrl} onChange={(event) => setTunnelUrl(event.target.value)} />
             <label className="field-label" htmlFor="session-token">One-session token</label>
-            <input id="session-token" className="text-input" type="password" placeholder={tokenConfigured ? "Using backend environment token" : "Paste token printed by Kaggle"} value={sessionToken} onChange={(event) => setSessionToken(event.target.value)} />
+            <input id="session-token" className="text-input" type="password" placeholder={tokenConfigured ? "Using backend environment token" : "Paste token printed by Colab"} value={sessionToken} onChange={(event) => setSessionToken(event.target.value)} />
             <button className="secondary-button full" onClick={() => configMutation.mutate()} disabled={configMutation.isPending || !tunnelUrl.trim()}>{configMutation.isPending ? "Saving…" : "Save session"}</button>
             {configMutation.isError && <p className="error-text">{configMutation.error.message}</p>}
             {configMutation.isSuccess && <p className="success-text">Session settings saved in memory.</p>}
-            <div className="connection-note"><span>i</span><p>Kaggle prints a new URL and token each session. Keep its notebook cell running while you analyze.</p></div>
+            <div className="connection-note"><span>i</span><p>Colab prints a new URL and token each session. Keep its notebook cell running while you analyze.</p></div>
           </section>
 
           <section className="panel action-panel">
             <div className="eyebrow">READY WHEN YOU ARE</div>
             <h2>Run AI analysis</h2>
-            <p className="muted">A background job starts on Kaggle. This app checks status every four seconds.</p>
+            <p className="muted">A background job starts in Colab. This app checks status every four seconds.</p>
             <button className="primary-button full" disabled={!canSend} onClick={() => setDisclosureOpen(true)}>
               {analyzeMutation.isPending ? "Submitting…" : "Review disclosure & analyze"}<span>→</span>
             </button>
@@ -375,14 +375,14 @@ export function App() {
         </aside>
       </div>
 
-      <footer>Free prototype path · local TypeScript app → Cloudflare Quick Tunnel → Kaggle notebook · no results are persisted</footer>
+      <footer>Prototype path · local TypeScript app → Cloudflare Quick Tunnel → Google Colab · no results are persisted</footer>
 
       {disclosureOpen && document && <div className="modal-backdrop" role="presentation">
         <section className="disclosure-modal" role="dialog" aria-modal="true" aria-labelledby="disclosure-title">
           <div className="modal-icon">!</div>
           <div className="eyebrow">EXTERNAL AI ANALYSIS</div>
           <h2 id="disclosure-title">This process will leave your local app.</h2>
-          <p>The complete contents of <strong>{document.fileName}</strong> will be sent over HTTPS through Cloudflare to the external Kaggle notebook session configured above. The Kaggle job and result are held in memory until that session ends.</p>
+          <p>The complete contents of <strong>{document.fileName}</strong> will be sent over HTTPS through Cloudflare to the external Google Colab notebook session configured above. The Colab job and result are held in memory until that session ends.</p>
           <p className="modal-warning">Anyone who obtains the temporary tunnel URL and session token can call that notebook while it is running. Use synthetic or approved data for this prototype.</p>
           <div className="modal-actions"><button className="secondary-button" onClick={() => setDisclosureOpen(false)}>Cancel</button><button className="primary-button" onClick={() => { setDisclosureOpen(false); analyzeMutation.mutate(document) }}>Send process for analysis <span>→</span></button></div>
         </section>

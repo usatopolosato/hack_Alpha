@@ -28,16 +28,16 @@ export class TunnelResponseError extends Data.TaggedError("TunnelResponseError")
   readonly status: number
 }> {}
 
-export interface KaggleTunnelClientShape {
+export interface TunnelClientShape {
   readonly getConfig: () => { tunnelUrl: string; tokenConfigured: boolean }
   readonly setConfig: (config: TunnelConfig) => Effect.Effect<{ configured: boolean }, InvalidTunnelUrl>
   readonly submit: (request: AnalyzeRequest) => Effect.Effect<{ job_id: string }, InvalidTunnelUrl | TunnelUnreachable | TunnelTimeout | TunnelResponseError>
   readonly status: (jobId: string) => Effect.Effect<JobStatus, InvalidTunnelUrl | TunnelUnreachable | TunnelTimeout | TunnelResponseError>
 }
 
-export class KaggleTunnelClient extends Context.Tag("KaggleTunnelClient")<
-  KaggleTunnelClient,
-  KaggleTunnelClientShape
+export class TunnelClient extends Context.Tag("TunnelClient")<
+  TunnelClient,
+  TunnelClientShape
 >() {}
 
 const validateTunnelUrl = (value: string): Effect.Effect<string, InvalidTunnelUrl> =>
@@ -52,10 +52,10 @@ const validateTunnelUrl = (value: string): Effect.Effect<string, InvalidTunnelUr
     catch: (cause) => new InvalidTunnelUrl({ message: cause instanceof Error ? cause.message : "Invalid tunnel URL." })
   })
 
-export const makeKaggleTunnelClient = () => {
+export const makeTunnelClient = () => {
   let config: TunnelConfig = {
-    tunnelUrl: process.env.KAGGLE_TUNNEL_URL ?? "",
-    sessionToken: process.env.KAGGLE_TUNNEL_TOKEN ?? ""
+    tunnelUrl: process.env.AI_TUNNEL_URL ?? process.env.KAGGLE_TUNNEL_URL ?? "",
+    sessionToken: process.env.AI_TUNNEL_TOKEN ?? process.env.KAGGLE_TUNNEL_TOKEN ?? ""
   }
 
   const validateConfig = (input: TunnelConfig) =>
@@ -63,7 +63,7 @@ export const makeKaggleTunnelClient = () => {
       const parsed = Schema.decodeUnknownSync(TunnelConfigSchema)(input)
       const tunnelUrl = yield* validateTunnelUrl(parsed.tunnelUrl)
       if (!parsed.sessionToken.trim()) {
-        return yield* Effect.fail(new InvalidTunnelUrl({ message: "Paste the one-session token printed by the Kaggle notebook." }))
+        return yield* Effect.fail(new InvalidTunnelUrl({ message: "Paste the one-session token printed by the Colab notebook." }))
       }
       return { ...parsed, tunnelUrl }
     })
@@ -84,9 +84,9 @@ export const makeKaggleTunnelClient = () => {
         }),
         catch: (cause) => {
           if (cause instanceof DOMException && cause.name === "TimeoutError") {
-            return new TunnelTimeout({ message: "The Kaggle tunnel did not respond within 20 seconds.", url })
+            return new TunnelTimeout({ message: "The Colab tunnel did not respond within 20 seconds.", url })
           }
-          return new TunnelUnreachable({ message: "The Kaggle tunnel is unreachable. Check that the notebook and Quick Tunnel are still running.", url })
+          return new TunnelUnreachable({ message: "The Colab tunnel is unreachable. Check that the notebook and Quick Tunnel are still running.", url })
         }
       })
 
@@ -98,29 +98,29 @@ export const makeKaggleTunnelClient = () => {
       }
       if (response.status === 502 || response.status === 503 || response.status === 521 || response.status === 523) {
         return yield* Effect.fail(new TunnelUnreachable({
-          message: `The Kaggle service is unreachable through the tunnel (HTTP ${response.status}).`,
+          message: `The Colab service is unreachable through the tunnel (HTTP ${response.status}).`,
           url
         }))
       }
       if (!response.ok) {
         return yield* Effect.fail(new TunnelResponseError({
-          message: `Kaggle returned HTTP ${response.status}.`,
+          message: `Colab returned HTTP ${response.status}.`,
           status: response.status
         }))
       }
 
       const payload: unknown = yield* Effect.tryPromise({
         try: () => response.json(),
-        catch: () => new TunnelUnreachable({ message: "Kaggle returned an unreadable response.", url })
+        catch: () => new TunnelUnreachable({ message: "Colab returned an unreadable response.", url })
       })
       if (!schema) return payload as A
       return yield* Effect.try({
         try: () => Schema.decodeUnknownSync(schema)(payload),
-        catch: () => new TunnelResponseError({ message: "Kaggle returned a response that did not match the API schema.", status: response.status })
+        catch: () => new TunnelResponseError({ message: "Colab returned a response that did not match the API schema.", status: response.status })
       })
     })
 
-  const service: KaggleTunnelClientShape = {
+  const service: TunnelClientShape = {
     getConfig: () => ({ tunnelUrl: config.tunnelUrl, tokenConfigured: Boolean(config.sessionToken) }),
     setConfig: (input) =>
       Effect.gen(function* () {
@@ -141,6 +141,6 @@ export const makeKaggleTunnelClient = () => {
 
   return {
     service,
-    layer: Layer.succeed(KaggleTunnelClient, service)
+    layer: Layer.succeed(TunnelClient, service)
   }
 }

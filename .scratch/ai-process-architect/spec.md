@@ -26,19 +26,19 @@ Give process analysts a local web app that imports a business process, makes the
 - Numeric effects are local, editable hypotheses; the model must not invent measured savings.
 - Respect manual-only and human-review policies. “No material issue” and “no change” are valid outcomes.
 
-## Optional Kaggle AI path
+## Optional Google Colab AI path
 
-- Keep the TypeScript UI local. Kaggle runs the inference service and model only.
-- Default model: `Qwen/Qwen3.8-Flash-Next`, loaded with `airllm.AutoModel.from_pretrained`, tokenizer input, `generate`, and tokenizer decoding. Keep the model ID configurable.
-- Use AirLLM 3.3.0 or later and the Transformers main branch required by this model's `qwen4_exp` implementation. Use 4-bit AirLLM weight compression by default, configurable through environment variables.
+- Keep the TypeScript UI local. Google Colab runs the inference service and model only.
+- Default model: `unsloth/Meta-Llama-3.1-405B-Instruct-bnb-4bit`, loaded with `airllm.AutoModel.from_pretrained`, tokenizer input, `generate`, and tokenizer decoding. Keep the model ID configurable.
+- Use AirLLM 3.3.0 or later. This checkpoint is already quantized to bitsandbytes 4-bit, so do not apply AirLLM compression a second time.
 - Expose a queued submit/status API so slow model startup and generation do not hold a long HTTP request open.
 - Use a free Cloudflare Quick Tunnel. The local app accepts the current URL and session token at runtime or from environment variables.
-- Before sending, disclose that the complete selected process document goes to the external Kaggle session; require an explicit analyst action.
+- Before sending, disclose that the complete selected process document goes to the external Colab session; require an explicit analyst action.
 - Keep jobs in memory, show runtime errors, and leave the deterministic/local scenario available if AI is disconnected or fails.
 
 ## Resource and deployment constraint
 
-The requested model is the default target, but upstream AirLLM currently documents approximately 64 GB host RAM and about 360 GB disk for Qwen3.8-Flash-Next setup (with `delete_original=True` to reclaim source files after conversion). This is substantially beyond commonly documented Kaggle notebook storage. Do not claim that free Kaggle can run this model until a cold-start rehearsal proves it. Keep the model configurable so a smaller model can be selected if the chosen free runtime cannot stage the checkpoint.
+AirLLM reports streaming Llama 3.1 405B with about 8 GB VRAM. The selected Hugging Face checkpoint is about 216 GB, and AirLLM may need temporary disk space while splitting it. Colab disk capacity varies by runtime, so the notebook reports available space and a live cold-start rehearsal is still required. Keep the model configurable if a chosen runtime cannot stage the checkpoint.
 
 ## Acceptance criteria
 
@@ -47,12 +47,12 @@ The requested model is the default target, but upstream AirLLM currently documen
 - Supported branches produce documented expected-value calculations from explicit probabilities; invalid/missing assumptions are surfaced.
 - Comparison shows baseline and scenario values for supported time, labor, capacity, and rework metrics, with formulas and assumptions visible.
 - Each diagnosis/proposal cites its signal/evidence, method, rationale, limitation, and controls; uncertain numeric effects remain editable assumptions.
-- AI submission is optional, requires disclosure, uses an async Kaggle job flow, and turns valid model output into reviewable proposals.
-- A disconnected or under-resourced Kaggle session does not disable import, local analysis, or To-Be comparison.
+- AI submission is optional, requires disclosure, uses an async Colab job flow, and turns valid model output into reviewable proposals.
+- A disconnected or under-resourced Colab session does not disable import, local analysis, or To-Be comparison.
 
 ## References
 
 - [AirLLM releases](https://github.com/lyogavin/airllm/releases) — model support and upstream resource notes.
-- [Qwen3.8-Flash-Next model card](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) — model artifact and architecture documentation.
+- [Llama 3.1 405B quantized model](https://huggingface.co/unsloth/Meta-Llama-3.1-405B-Instruct-bnb-4bit) — checkpoint files and license.
 - [BPMN 2.0.2](https://www.omg.org/spec/BPMN/2.0.2/).
 - Existing project decisions and process research are indexed in `map.md`.
