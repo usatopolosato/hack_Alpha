@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+pydantic>=2
+airllm>=3.3.0
+# Qwen3.8-Flash-Next uses the qwen4_exp model implementation currently on Transformers main.
+transformers @ git+https://github.com/huggingface/transformers.git
+bitsandbytes

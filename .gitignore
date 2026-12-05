@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.bun-cache/
+.bun-tmp/
+.bun-install/
+.pnpm-store/
+.tools/
+__pycache__/
+*.py[cod]
+*.log
+.env
+.env.*
+!.env.example

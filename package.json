@@ -1,0 +1,15 @@
+{
+  "name": "ai-process-architect-prototype",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n backend,frontend \"bun run --cwd packages/backend dev\" \"bun run --cwd packages/frontend dev\"",
+    "dev:backend": "bun run --cwd packages/backend dev",
+    "dev:frontend": "bun run --cwd packages/frontend dev"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
