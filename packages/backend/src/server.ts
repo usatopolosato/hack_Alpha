@@ -55,6 +55,11 @@ const runEffect = async <A, E>(program: Effect.Effect<A, E>): Promise<A> => {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${HOST}:${PORT}`}`)
 
+  if (req.method === "GET" && url.pathname === "/api/ai/health") {
+    try { return send(res, 200, await runEffect(tunnel.health())) }
+    catch (error) { return reportError(res, error) }
+  }
+
   if (req.method === "GET" && url.pathname === "/api/ai/config") {
     return send(res, 200, tunnel.getConfig())
   }

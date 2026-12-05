@@ -146,6 +146,7 @@ export function App() {
 
   const configQuery = useQuery({
     queryKey: ["tunnel-config"],
+    refetchInterval: 5000,
     queryFn: () => api<{ tunnelUrl: string; tokenConfigured: boolean }>("/api/ai/config")
   })
 
@@ -253,7 +254,7 @@ export function App() {
         <div>
           <div className="eyebrow">{t("AI PROCESS ARCHITECT · PROTOTYPE")}</div>
           <h1>{t("Process improvement, with the evidence in view.")}</h1>
-          <p className="subtitle">{t("A throwaway integration prototype for local analysis handoff to an AirLLM agent running in Google Colab.")}</p>
+          <p className="subtitle">{t("A throwaway integration prototype for local analysis handoff to an Qwen agent running in Google Colab.")}</p>
         </div>
         <div className="header-controls">
           <label className="language-switch">
@@ -297,7 +298,7 @@ export function App() {
               <span className={`job-pill ${jobQuery.data?.status ?? "idle"}`}>{t(jobQuery.data?.status ?? (analyzeMutation.isPending ? "submitting" : "idle"))}</span>
             </div>
             {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>{t("Findings will appear here")}</strong><span>{t("Save a Colab session, choose a process, then run the disclosed AI analysis.")}</span></div>}
-            {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>{t("AirLLM is reviewing the process")}</strong><span>{t("The notebook loads the model on the first request. This may take a few minutes.")}</span></div></div>}
+            {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>{t("Qwen is reviewing the process")}</strong><span>{t("The model is loaded before the tunnel starts. The analysis is running.")}</span></div></div>}
             {jobQuery.isError && <div className="error-box"><strong>{t("Could not reach the Colab session.")}</strong><span>{errorText(jobQuery.error.message ?? "Unknown model error.")}</span><small>{t("Confirm the notebook cell is still running and update the URL if the session restarted.")}</small></div>}
             {jobQuery.data?.status === "failed" && <div className="error-box"><strong>{t("The AI job failed.")}</strong><span>{errorText(jobQuery.data.error ?? "Unknown model error.")}</span><small>{t("Local process data and the To-Be scenario are still available.")}</small></div>}
             {result && <>

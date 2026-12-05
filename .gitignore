@@ -11,3 +11,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+process-architect-session*.json
+__pycache__/
+.venv/

@@ -1,6 +1,7 @@
-fastapi
-uvicorn[standard]
-pydantic>=2
-airllm>=3.3.0
-# The selected Llama checkpoint is already quantized to bitsandbytes 4-bit.
-bitsandbytes
+fastapi==0.121.0
+uvicorn==0.38.0
+pydantic==2.12.3
+transformers==4.57.1
+accelerate==1.11.0
+torch>=2.6,<3
+safetensors>=0.6,<1

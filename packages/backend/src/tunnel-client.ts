@@ -29,6 +29,7 @@ export class TunnelResponseError extends Data.TaggedError("TunnelResponseError")
 }> {}
 
 export interface TunnelClientShape {
+  readonly health: () => Effect.Effect<unknown, InvalidTunnelUrl | TunnelUnreachable | TunnelTimeout | TunnelResponseError>
   readonly getConfig: () => { tunnelUrl: string; tokenConfigured: boolean }
   readonly setConfig: (config: TunnelConfig) => Effect.Effect<{ configured: boolean }, InvalidTunnelUrl>
   readonly submit: (request: AnalyzeRequest) => Effect.Effect<{ job_id: string }, InvalidTunnelUrl | TunnelUnreachable | TunnelTimeout | TunnelResponseError>
@@ -103,8 +104,15 @@ export const makeTunnelClient = () => {
         }))
       }
       if (!response.ok) {
+        const detail = yield* Effect.tryPromise({
+          try: async () => {
+            const body = await response.json() as { detail?: unknown }
+            return typeof body.detail === "string" ? body.detail.slice(0, 500) : ""
+          },
+          catch: () => new TunnelResponseError({ message: "Unreadable error response.", status: response.status })
+        })
         return yield* Effect.fail(new TunnelResponseError({
-          message: `Colab returned HTTP ${response.status}.`,
+          message: `Colab returned HTTP ${response.status}. ${detail}`,
           status: response.status
         }))
       }
@@ -121,6 +129,7 @@ export const makeTunnelClient = () => {
     })
 
   const service: TunnelClientShape = {
+    health: () => callTunnel("/health", "GET"),
     getConfig: () => ({ tunnelUrl: config.tunnelUrl, tokenConfigured: Boolean(config.sessionToken) }),
     setConfig: (input) =>
       Effect.gen(function* () {
