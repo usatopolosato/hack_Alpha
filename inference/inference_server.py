@@ -24,6 +24,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from analysis_core import validate_process, parse_result
 from tunnel_manager import TunnelManager
+from structured_output import generation_schema, validated_generation, constrained_tokens
 
 HOST = "127.0.0.1"
 PORT = 8000
@@ -194,7 +195,11 @@ def infer(payload: AnalyzeRequest) -> AnalysisResult:
     active_model = get_model()
     compact = payload.model_copy(update={"content": json.dumps(process, ensure_ascii=False, separators=(",", ":"))})
     messages = [{"role": "user", "content": make_prompt(compact)}]
-    for attempt in range(2):
+    schema = generation_schema(AnalysisResult.model_json_schema(), process)
+    def generate(previous, validation_error):
+        if validation_error:
+            # Keep the full process and policy instructions in every repair attempt.
+            messages[:] = [messages[0], {"role": "user", "content": "Your previous response failed validation: " + validation_error + ". Return a complete corrected JSON. Exact technology codes only: " + ", ".join(schema["$defs"]["Recommendation"]["properties"]["technology"]["enum"])}]
         prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         tokens = tokenizer(prompt, return_tensors="pt", truncation=False)
         if tokens.input_ids.shape[-1] + OUTPUT_TOKENS > CONTEXT_TOKENS:
@@ -204,17 +209,12 @@ def infer(payload: AnalyzeRequest) -> AnalysisResult:
             output = active_model.generate(
                 **tokens, max_new_tokens=OUTPUT_TOKENS, do_sample=False,
                 max_time=120, pad_token_id=tokenizer.eos_token_id,
+                prefix_allowed_tokens_fn=constrained_tokens(tokenizer, schema),
             )
         text = tokenizer.decode(output[0, tokens.input_ids.shape[-1]:], skip_special_tokens=True)
         del tokens, output
-        try:
-            result = parse_result(text, process)
-            return AnalysisResult.model_validate(result)
-        except (ValueError, TypeError, KeyError) as error:
-            if attempt:
-                raise ValueError(f"Ответ модели не прошёл проверку после повторной попытки: {error}") from error
-            messages += [{"role": "assistant", "content": text}, {"role": "user", "content": f"Fix your JSON. Validation error: {error}. Return only the corrected complete JSON object."}]
-    raise RuntimeError("Нет результата анализа.")
+        return text
+    return AnalysisResult.model_validate(validated_generation(process, generate))
 
 
 def run_analysis(job_id: str, payload: AnalyzeRequest) -> None:

@@ -2,6 +2,18 @@ export type Language = "ru" | "en"
 export type Message = { text: string; values?: Record<string, string | number> }
 
 const ru: Record<string, string> = {
+  "Use Connect site in Colab, or paste the session JSON below. No separate Save click is needed.": "Нажмите «Подключить сайт» в Colab или вставьте JSON ниже. Настройки сохранятся автоматически.",
+  "Session JSON": "JSON сессии",
+  "Paste JSON from Colab here": "Вставьте сюда JSON из Colab — подключение сохранится сразу",
+  "Or import session file": "Или выберите файл сессии",
+  "Connection imported automatically.": "Подключение импортировано и сохранено автоматически.",
+  "Could not import session.": "Не удалось импортировать подключение.",
+  "Session data is too large.": "Слишком большой файл сессии.",
+  "Invalid session JSON.": "Некорректный JSON сессии.",
+  "Session must contain URL and token.": "В сессии должны быть URL и токен.",
+  "Invalid session URL.": "Укажите HTTPS-адрес *.trycloudflare.com без дополнительных путей.",
+  "Session expired. Export it again from Colab.": "Сессия устарела. Сформируйте новую ссылку на шаге 5 в Colab.",
+  "Invalid connection link. Paste session JSON instead.": "Не удалось прочитать ссылку. Вставьте JSON сессии из Colab.",
   "Language": "Язык",
   "AI PROCESS ARCHITECT · PROTOTYPE": "AI PROCESS ARCHITECT · ПРОТОТИП",
   "Process improvement, with the evidence in view.": "Улучшение процессов на основе данных.",

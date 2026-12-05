@@ -80,7 +80,7 @@ def parse_result(text, process):
             raise ValueError("Повторный ID рекомендации или неизвестная ссылка.")
         rec_ids.add(rec["id"])
         if rec["technology"] not in TECHNOLOGIES:
-            raise ValueError("Неизвестная технология.")
+            raise ValueError(f"Недопустимый technology={rec['technology'][:64]!r}. Используйте точный код: {', '.join(sorted(TECHNOLOGIES))}.")
         issue_step = issues[rec["issueId"]].get("stepId")
         if issue_step and issue_step != rec["stepId"]:
             raise ValueError("Рекомендация и проблема относятся к разным этапам.")

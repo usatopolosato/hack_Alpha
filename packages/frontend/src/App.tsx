@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { readLanguage, translate, translateError, type Language, type Message } from "./i18n"
 
+import { parseSession, sessionFromHash, type Session } from "./session"
+
 type Format = "json" | "bpmn"
 type Technology = "manual" | "rules_api" | "rpa" | "classic_ml" | "ocr_llm_human_review" | "llm_assistant" | "template_automation" | "none"
 type Step = {
@@ -170,6 +172,40 @@ export function App() {
     }
   })
 
+  const [sessionImportError, setSessionImportError] = useState("")
+  const saveConnection = async (connection: Session) => {
+    setSessionImportError("")
+    try {
+      await api("/api/ai/config", { method: "PUT", body: JSON.stringify(connection) })
+      setTunnelUrl(connection.tunnelUrl)
+      setSessionToken("")
+      setTokenConfigured(true)
+      setNotice({ text: "Connection imported automatically." })
+      void queryClient.invalidateQueries({ queryKey: ["tunnel-config"] })
+    } catch (error) {
+      setSessionImportError(error instanceof Error ? error.message : "Could not import session.")
+    }
+  }
+  const importSessionText = async (text: string) => {
+    try { await saveConnection(parseSession(text)) }
+    catch (error) { setSessionImportError(error instanceof Error ? error.message : "Could not import session.") }
+  }
+  useEffect(() => {
+    const connect = () => {
+      const hash = window.location.hash
+      if (!hash.startsWith("#connect=")) return
+      // Remove the credential fragment before parsing or any request/logging.
+      window.history.replaceState(null, "", window.location.pathname + window.location.search)
+      try {
+        const connection = sessionFromHash(hash)
+        if (connection) void saveConnection(connection)
+      } catch (error) { setSessionImportError(error instanceof Error ? error.message : "Could not import session.") }
+    }
+    connect()
+    window.addEventListener("hashchange", connect)
+    return () => window.removeEventListener("hashchange", connect)
+  }, [queryClient])
+
   const analyzeMutation = useMutation({
     mutationFn: (input: ProcessDocument) => api<{ job_id: string }>("/api/ai/analyze", {
       method: "POST",
@@ -297,7 +333,7 @@ export function App() {
               <div><div className="eyebrow">{t("02 · ANALYSIS")}</div><h2>{t("AI findings")}</h2></div>
               <span className={`job-pill ${jobQuery.data?.status ?? "idle"}`}>{t(jobQuery.data?.status ?? (analyzeMutation.isPending ? "submitting" : "idle"))}</span>
             </div>
-            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>{t("Findings will appear here")}</strong><span>{t("Save a Colab session, choose a process, then run the disclosed AI analysis.")}</span></div>}
+            {!result && !jobQuery.isFetching && !jobQuery.isError && jobQuery.data?.status !== "failed" && <div className="empty-state"><div className="empty-symbol">✳</div><strong>{t("Findings will appear here")}</strong><span>{t("Save a Colab session, choose a process, then run the disclosed AI analysis.")}</span></div>}
             {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>{t("Qwen is reviewing the process")}</strong><span>{t("The model is loaded before the tunnel starts. The analysis is running.")}</span></div></div>}
             {jobQuery.isError && <div className="error-box"><strong>{t("Could not reach the Colab session.")}</strong><span>{errorText(jobQuery.error.message ?? "Unknown model error.")}</span><small>{t("Confirm the notebook cell is still running and update the URL if the session restarted.")}</small></div>}
             {jobQuery.data?.status === "failed" && <div className="error-box"><strong>{t("The AI job failed.")}</strong><span>{errorText(jobQuery.data.error ?? "Unknown model error.")}</span><small>{t("Local process data and the To-Be scenario are still available.")}</small></div>}
@@ -334,11 +370,26 @@ export function App() {
         <aside className="side-column">
           <section className="panel connection-panel">
             <div className="section-heading"><div><div className="eyebrow">{t("COLAB SESSION")}</div><h2>{t("AI connection")}</h2></div><span className={`connection-indicator ${tunnelUrl && (sessionToken.trim() || tokenConfigured) ? "configured" : ""}`} /></div>
+            <p className="muted">{t("Use Connect site in Colab, or paste the session JSON below. No separate Save click is needed.")}</p>
+            <label className="field-label" htmlFor="session-json">{t("Session JSON")}</label>
+            <textarea id="session-json" className="text-input" rows={2} placeholder={t("Paste JSON from Colab here")}
+              onPaste={(event) => { event.preventDefault(); void importSessionText(event.clipboardData.getData("text")) }} />
+            <label className="field-label">{t("Or import session file")}
+              <input type="file" accept=".json,application/json" onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ""
+                if (file) {
+                  if (file.size > 16000) { setSessionImportError("Session data is too large."); return }
+                  void file.text().then(importSessionText).catch(() => setSessionImportError("Could not import session."))
+                }
+              }} />
+            </label>
+            {sessionImportError && <p className="error-text" role="alert">{errorText(sessionImportError)}</p>}
             <label className="field-label" htmlFor="tunnel-url">{t("Quick Tunnel URL")}</label>
             <input id="tunnel-url" className="text-input" placeholder="https://words.trycloudflare.com" value={tunnelUrl} onChange={(event) => setTunnelUrl(event.target.value)} />
             <label className="field-label" htmlFor="session-token">{t("One-session token")}</label>
             <input id="session-token" className="text-input" type="password" placeholder={tokenConfigured ? t("Using backend environment token") : t("Paste token printed by Colab")} value={sessionToken} onChange={(event) => setSessionToken(event.target.value)} />
-            <button className="secondary-button full" onClick={() => configMutation.mutate()} disabled={configMutation.isPending || !tunnelUrl.trim()}>{configMutation.isPending ? "Saving…" : t("Save session")}</button>
+            <button className="secondary-button full" onClick={() => configMutation.mutate()} disabled={configMutation.isPending || !tunnelUrl.trim()}>{configMutation.isPending ? t("Saving…") : t("Save session")}</button>
             {configMutation.isError && <p className="error-text">{errorText(configMutation.error.message ?? "Unknown model error.")}</p>}
             {configMutation.isSuccess && <p className="success-text">{t("Session settings saved in memory.")}</p>}
             <div className="connection-note"><span>i</span><p>{t("Colab prints a new URL and token each session. Keep its notebook cell running while you analyze.")}</p></div>
