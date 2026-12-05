@@ -12,7 +12,7 @@ A runnable local web app for process analysts that preserves the supplied JSON M
 - The AirLLM/Kaggle research found no documented stable inference endpoint. This prototype deliberately tests the user's requested Quick Tunnel as a temporary, best-effort relay; it does not change that reliability finding.
 - The To-Be graph preserves the As-Is structure. Technology selection and parameter edits are scenario changes, not graph edits.
 - Follow the `wayfinder`, `domain-modeling`, `research`, and `prototype` skills as applicable. This map plans the build; implementation starts after its decisions are resolved.
-- Tracker: local Markdown under `.scratch/`; child tickets are in `issues/`.
+- Active tracker: GitHub Issues in `usatopolosato/hack_Alpha`. Existing `.scratch/` map and research files are the local planning history; new issues should be created in GitHub.
 
 ## Decisions so far
 

@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are tracked as local markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+Issues and specs are GitHub Issues in `usatopolosato/hack_Alpha`; use `gh`. See `docs/agents/issue-tracker.md`.
 
 ### Domain docs
 
