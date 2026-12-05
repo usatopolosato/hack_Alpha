@@ -56,6 +56,30 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.call("/health")["model_status"], "not_loaded")
         self.assertEqual(self.call("/health")["model_id"], "Qwen/Qwen3-4B-Instruct-2507")
 
+    def test_api_start_is_idempotent(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        done = threading.Event()
+        instances = []
+        class FakeServer:
+            def __init__(self, config):
+                instances.append(self)
+            def run(self):
+                done.wait()
+        previous = self.module._api_thread, self.module._api_server
+        try:
+            with patch.dict(sys.modules, {"uvicorn": SimpleNamespace(Server=FakeServer, Config=lambda *a, **k: None)}), patch.object(self.module, "wait_for_server"):
+                self.module.start_api()
+                first = self.module._api_thread
+                self.module.start_api()
+                self.assertIs(first, self.module._api_thread)
+                self.assertEqual(len(instances), 1)
+        finally:
+            done.set()
+            if self.module._api_thread:
+                self.module._api_thread.join(timeout=1)
+            self.module._api_thread, self.module._api_server = previous
+
     def test_requires_token(self):
         with self.assertRaises(urllib.error.HTTPError) as error:
             self.call("/analyze", self.payload(), token=False)

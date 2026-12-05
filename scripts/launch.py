@@ -78,7 +78,7 @@ def main():
         webbrowser.open("https://colab.research.google.com/")
         notebook = ROOT / "colab/AI_Process_Architect_Colab.ipynb"
         print(f"Upload this notebook to Colab: {notebook}")
-        print("Select T4, run the single code cell and allow the session JSON download.")
+        print("Select T4, run the six numbered steps (or Run all) and allow the session JSON download.")
         print(f"Watching {args.downloads} for process-architect-session*.json; Ctrl+C stops local servers.")
         seen = set()
         while True:

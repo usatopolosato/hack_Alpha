@@ -5,3 +5,4 @@ transformers==4.57.1
 accelerate==1.11.0
 torch>=2.6,<3
 safetensors>=0.6,<1
+ipywidgets>=8.1,<9

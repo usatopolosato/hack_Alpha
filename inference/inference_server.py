@@ -9,12 +9,8 @@ from __future__ import annotations
 
 import os
 import json
-import sys
-import xml.etree.ElementTree as ET
-import re
 import secrets
 import shutil
-import signal
 import subprocess
 import threading
 import time
@@ -27,6 +23,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from analysis_core import validate_process, parse_result
+from tunnel_manager import TunnelManager
 
 HOST = "127.0.0.1"
 PORT = 8000
@@ -35,6 +32,7 @@ MODEL_ID = os.environ.get("MODEL_ID", "Qwen/Qwen3-4B-Instruct-2507")
 MODEL_REVISION = os.environ.get("MODEL_REVISION", "main")
 CONTEXT_TOKENS = 8192
 OUTPUT_TOKENS = 2048
+RUNTIME_ID = str(uuid.uuid4())
 model_state = "not_loaded"
 model_error = None
 tokenizer = None
@@ -107,7 +105,7 @@ def require_session_token(x_session_token: str | None) -> None:
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
-    return {"status": "ready", "service": "ai-process-architect-prototype", "model_id": MODEL_ID, "model_status": model_state, "model_error": model_error}
+    return {"status": "ready", "service": "ai-process-architect-prototype", "model_id": MODEL_ID, "model_status": model_state, "model_error": model_error, "runtime_id": RUNTIME_ID}
 
 
 @app.post("/analyze", status_code=202)
@@ -190,15 +188,6 @@ def make_prompt(payload: AnalyzeRequest) -> str:
     ])
 
 
-def parse_model_json(text: str) -> AnalysisResult:
-    cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text.strip(), flags=re.IGNORECASE)
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("Модель не вернула JSON.")
-    return AnalysisResult.model_validate_json(cleaned[start : end + 1])
-
-
 def infer(payload: AnalyzeRequest) -> AnalysisResult:
     import torch
     process = json.loads(payload.content)
@@ -243,9 +232,19 @@ def ensure_cloudflared() -> Path:
     if existing:
         return Path(existing)
     target = CLOUDFLARED_PATH
+    if target.is_file() and target.stat().st_size > 0:
+        target.chmod(0o755)
+        return target
     target.parent.mkdir(parents=True, exist_ok=True)
     print("Downloading the standalone cloudflared binary...", flush=True)
-    urllib.request.urlretrieve(CLOUDFLARED_URL, target)
+    temp = target.with_suffix(".download")
+    try:
+        with urllib.request.urlopen(CLOUDFLARED_URL, timeout=30) as source, temp.open("wb") as destination:
+            shutil.copyfileobj(source, destination)
+        temp.replace(target)
+    except Exception:
+        temp.unlink(missing_ok=True)
+        raise RuntimeError("Не удалось скачать cloudflared. Модель сохранена; повторите шаг 4 позже.") from None
     target.chmod(0o755)
     return target
 
@@ -254,66 +253,74 @@ def wait_for_server() -> None:
     for _ in range(60):
         try:
             with urllib.request.urlopen(f"http://{HOST}:{PORT}/health", timeout=1) as response:
-                if response.status == 200:
+                if response.status == 200 and json.load(response).get("runtime_id") == RUNTIME_ID:
                     return
         except Exception:
             time.sleep(0.5)
     raise RuntimeError("FastAPI did not start on 127.0.0.1:8000.")
 
 
-def run_tunnel(cloudflared: Path) -> None:
-    print("Session token generated (not printed).", flush=True)
-    print("Connection settings will be exported as a session JSON file.", flush=True)
-    process = subprocess.Popen(
-        [str(cloudflared), "tunnel", "--url", f"http://{HOST}:{PORT}"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-    )
-    assert process.stdout is not None
-    printed_url = False
-    try:
-        for line in process.stdout:
-            print(line, end="", flush=True)
-            if not printed_url:
-                match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line, re.IGNORECASE)
-                if match:
-                    printed_url = True
-                    session = {"tunnelUrl": match.group(0), "sessionToken": SESSION_TOKEN, "modelId": MODEL_ID, "createdAt": time.time()}
-                    session_path = Path(os.environ.get("SESSION_FILE", "/content/process-architect-session.json"))
-                    session_path.write_text(json.dumps(session), encoding="utf-8")
-                    session_path.chmod(0o600)
-                    callback = globals().get("on_session_ready")
-                    if callback:
-                        callback(session_path)
-                    print("\nQuick Tunnel URL:", flush=True)
-                    print(match.group(0), flush=True)
-                    print("Keep this notebook cell running; stopping it ends the tunnel and jobs.", flush=True)
-        code = process.wait()
-        if code != 0:
-            raise RuntimeError(f"cloudflared exited with code {code}.")
-    except KeyboardInterrupt:
-        process.send_signal(signal.SIGTERM)
-        process.wait(timeout=10)
+_api_lock = threading.Lock()
+_api_thread = None
+_api_server = None
+_tunnel = None
 
 
-def main() -> None:
+def start_api():
+    global _api_thread, _api_server
     import uvicorn
+    with _api_lock:
+        if _api_thread is None or not _api_thread.is_alive():
+            _api_server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_level="warning"))
+            _api_thread = threading.Thread(target=_api_server.run, name="process-api", daemon=True)
+            _api_thread.start()
+        wait_for_server()
+    return {"status": "ready", "port": PORT}
 
-    cloudflared = ensure_cloudflared()
-    server_thread = threading.Thread(
-        target=lambda: uvicorn.run(app, host=HOST, port=PORT, log_level="warning"),
-        name="fastapi-server",
-        daemon=True,
-    )
-    server_thread.start()
-    wait_for_server()
-    print(f"FastAPI listening on http://{HOST}:{PORT}", flush=True)
-    print(f"Transformers model: {MODEL_ID}", flush=True)
-    print("The model loads on the first analysis request.", flush=True)
-    get_model()  # Fail before exposing the session if loading fails.
-    run_tunnel(cloudflared)
+
+def connect_tunnel():
+    global _tunnel
+    if model_state != "ready":
+        raise RuntimeError("Сначала выполните шаг загрузки модели.")
+    start_api()
+    if _tunnel is None:
+        _tunnel = TunnelManager(ensure_cloudflared(), f"http://{HOST}:{PORT}",
+            os.environ.get("SESSION_FILE", "/content/process-architect-session.json"), SESSION_TOKEN, MODEL_ID)
+    return _tunnel.start()
+
+
+def connection_status():
+    return _tunnel.status() if _tunnel else {"status": "not_started", "url": None, "error": None}
+
+
+def export_session(timeout=300):
+    if not _tunnel or not _tunnel.wait_ready(timeout):
+        print("Соединение пока не готово:", connection_status(), flush=True)
+        return None
+    return _tunnel.session_file
+
+
+def stop_connection():
+    if _tunnel:
+        _tunnel.stop()
+    print("Туннель остановлен. Модель и локальный API остаются в памяти.", flush=True)
+
+
+def run_tunnel(cloudflared=None):
+    # Compatibility for the recovery command from the previous notebook.
+    connect_tunnel()
+    return export_session()
+
+
+def main():
+    get_model()
+    start_api()
+    connect_tunnel()
+    try:
+        while _tunnel.thread and _tunnel.thread.is_alive():
+            _tunnel.thread.join(timeout=1)
+    except KeyboardInterrupt:
+        stop_connection()
 
 
 if __name__ == "__main__":
