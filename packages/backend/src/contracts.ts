@@ -17,7 +17,7 @@ export const AnalysisIssueSchema = Schema.Struct({
   evidence: Schema.String
 })
 
-export const Technology = Schema.Literal(
+export const TECHNOLOGIES = [
   "manual",
   "rules_api",
   "rpa",
@@ -26,7 +26,9 @@ export const Technology = Schema.Literal(
   "llm_assistant",
   "template_automation",
   "none"
-)
+] as const
+
+export const Technology = Schema.Literal(...TECHNOLOGIES)
 
 export const RecommendationSchema = Schema.Struct({
   id: Schema.String,
@@ -38,16 +40,38 @@ export const RecommendationSchema = Schema.Struct({
   limitation: Schema.String,
   processingAssumption: Schema.optional(Schema.String),
   waitingAssumption: Schema.optional(Schema.String),
-  humanControl: Schema.optional(Schema.String)
+  humanControl: Schema.optional(Schema.String),
+  needsManualReview: Schema.optional(Schema.Boolean)
 })
 
 export const AnalysisResultSchema = Schema.Struct({
   summary: Schema.String,
   issues: Schema.Array(AnalysisIssueSchema),
-  recommendations: Schema.Array(RecommendationSchema)
+  recommendations: Schema.Array(RecommendationSchema),
+  isOptimal: Schema.optional(Schema.Boolean),
+  provider: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  warnings: Schema.optional(Schema.Array(Schema.String))
 })
 export type AnalysisResult = typeof AnalysisResultSchema.Type
 export type Recommendation = typeof RecommendationSchema.Type
+
+export const AiMode = Schema.Literal("local", "tunnel")
+export type AiMode = typeof AiMode.Type
+
+export const SetAiModeSchema = Schema.Struct({ mode: AiMode })
+
+export const LocalModelStatusSchema = Schema.Struct({
+  reachable: Schema.Boolean,
+  ready: Schema.Boolean,
+  modelAvailable: Schema.optional(Schema.Boolean),
+  baseUrl: Schema.String,
+  model: Schema.String,
+  latencyMs: Schema.Number,
+  models: Schema.optional(Schema.Array(Schema.String)),
+  error: Schema.optional(Schema.String)
+})
+export type LocalModelStatus = typeof LocalModelStatusSchema.Type
 
 export const JobAcceptedSchema = Schema.Struct({ job_id: Schema.String })
 export const JobStatusSchema = Schema.Struct({
