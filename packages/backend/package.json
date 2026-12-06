@@ -3,7 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --watch src/server.ts"
+    "dev": "bun --watch src/server.ts",
+    "start": "bun run src/server.ts",
+    "test": "bun test",
+    "typecheck": "bun x tsc --noEmit",
+    "harness": "bun run src/local/harness-cli.ts"
   },
   "dependencies": {
     "effect": "^3.18.4"

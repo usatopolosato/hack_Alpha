@@ -1,5 +1,7 @@
 # Hosted notebook inference endpoint (prototype)
 
+> The default path is now a local OpenAI-compatible model through the backend harness. See [docs/local-llm.md](../docs/local-llm.md). This document describes the optional Colab/AirLLM tunnel.
+
 The notebook starts a one-worker FastAPI job queue on `127.0.0.1:8000`, downloads the standalone `cloudflared` Linux binary if needed, and launches:
 
 ```bash

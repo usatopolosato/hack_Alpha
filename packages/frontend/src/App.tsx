@@ -33,9 +33,35 @@ type Recommendation = {
   processingAssumption?: string
   waitingAssumption?: string
   humanControl?: string
+  needsManualReview?: boolean
 }
-type AnalysisResult = { summary: string; issues: Issue[]; recommendations: Recommendation[] }
+type AnalysisResult = {
+  summary: string
+  issues: Issue[]
+  recommendations: Recommendation[]
+  isOptimal?: boolean
+  provider?: string
+  model?: string
+  warnings?: string[]
+}
 type JobStatus = { job_id: string; status: "pending" | "completed" | "failed"; result?: AnalysisResult; error?: string }
+type AiMode = "local" | "tunnel"
+type AiConfig = {
+  mode: AiMode
+  tunnelUrl: string
+  tokenConfigured: boolean
+  local: { baseUrl: string; model: string }
+}
+type LocalModelStatus = {
+  reachable: boolean
+  ready: boolean
+  modelAvailable?: boolean
+  baseUrl: string
+  model: string
+  latencyMs: number
+  models?: string[]
+  error?: string
+}
 type Override = {
   technology: Technology
   rationale: string
@@ -123,6 +149,8 @@ const formatNumber = (value: number) => new Intl.NumberFormat("en-US", { maximum
 
 export function App() {
   const queryClient = useQueryClient()
+  const [mode, setMode] = useState<AiMode>("local")
+  const [modeError, setModeError] = useState("")
   const [tunnelUrl, setTunnelUrl] = useState("")
   const [sessionToken, setSessionToken] = useState("")
   const [tokenConfigured, setTokenConfigured] = useState(false)
@@ -135,16 +163,48 @@ export function App() {
   const [fileError, setFileError] = useState("")
 
   const configQuery = useQuery({
-    queryKey: ["tunnel-config"],
-    queryFn: () => api<{ tunnelUrl: string; tokenConfigured: boolean }>("/api/ai/config")
+    queryKey: ["ai-config"],
+    queryFn: () => api<AiConfig>("/api/ai/config")
   })
 
   useEffect(() => {
     if (configQuery.data) {
+      setMode(configQuery.data.mode)
       setTunnelUrl(configQuery.data.tunnelUrl)
       setTokenConfigured(configQuery.data.tokenConfigured)
     }
   }, [configQuery.data])
+
+  const localStatusQuery = useQuery({
+    queryKey: ["local-status"],
+    queryFn: () => api<LocalModelStatus>("/api/ai/local/status"),
+    enabled: mode === "local",
+    refetchInterval: mode === "local" ? 10_000 : false
+  })
+
+  const modeMutation = useMutation({
+    mutationFn: (next: AiMode) => api<{ mode: AiMode }>("/api/ai/mode", {
+      method: "PUT",
+      body: JSON.stringify({ mode: next })
+    }),
+    onSuccess: ({ mode: saved }) => {
+      setMode(saved)
+      setModeError("")
+      void queryClient.invalidateQueries({ queryKey: ["ai-config"] })
+      void queryClient.invalidateQueries({ queryKey: ["local-status"] })
+    },
+    onError: (error) => {
+      setModeError(error.message)
+      void queryClient.invalidateQueries({ queryKey: ["ai-config"] })
+    }
+  })
+
+  const switchMode = (next: AiMode) => {
+    if (next === mode) return
+    setMode(next)
+    setModeError("")
+    modeMutation.mutate(next)
+  }
 
   const configMutation = useMutation({
     mutationFn: () => api<{ configured: boolean }>("/api/ai/config", {
@@ -155,7 +215,7 @@ export function App() {
       setSessionToken("")
       setTokenConfigured(true)
       setNotice("Colab session settings saved in backend memory.")
-      void queryClient.invalidateQueries({ queryKey: ["tunnel-config"] })
+      void queryClient.invalidateQueries({ queryKey: ["ai-config"] })
     }
   })
 
@@ -202,7 +262,11 @@ export function App() {
       setDocument({ fileName: file.name, format: parsed.format, content })
       setProcess(parsed.process)
       setOverrides(nextOverrides)
-      setNotice(`${file.name} loaded locally. Nothing is sent until you confirm the disclosure.`)
+      setNotice(
+        mode === "local"
+          ? `${file.name} loaded locally. In local mode the process stays on this machine.`
+          : `${file.name} loaded locally. Nothing is sent until you confirm the disclosure.`
+      )
     } catch (error) {
       setFileError(error instanceof Error ? error.message : "Could not read the file.")
     }
@@ -222,6 +286,7 @@ export function App() {
   }
 
   const applyRecommendation = (recommendation: Recommendation) => {
+    if (recommendation.needsManualReview) return
     const step = process?.steps.find((item) => item.step_id === recommendation.stepId)
     if (!step) return
     updateOverride(step.step_id, {
@@ -234,7 +299,9 @@ export function App() {
     setNotice(`Applied ${recommendation.methodName} to the local To-Be scenario for ${step.name}. Times were not changed.`)
   }
 
-  const canSend = Boolean(document && tunnelUrl && (sessionToken.trim() || tokenConfigured) && !analyzeMutation.isPending)
+  const localReady = mode === "local" && localStatusQuery.data?.reachable === true
+  const tunnelReady = mode === "tunnel" && Boolean(tunnelUrl && (sessionToken.trim() || tokenConfigured))
+  const canSend = Boolean(document && (mode === "local" ? localReady : tunnelReady) && !analyzeMutation.isPending)
 
   return (
     <main className="shell">
@@ -243,14 +310,14 @@ export function App() {
         <div>
           <div className="eyebrow">AI PROCESS ARCHITECT · PROTOTYPE</div>
           <h1>Process improvement, with the evidence in view.</h1>
-          <p className="subtitle">A throwaway integration prototype for local analysis handoff to an AirLLM agent running in Google Colab.</p>
+          <p className="subtitle">A local-first process audit with an evidence-based local LLM harness; the Colab tunnel remains an optional path.</p>
         </div>
         <span className="prototype-badge">Prototype</span>
       </header>
 
       <section className="question-banner">
         <span className="banner-dot" />
-        <div><strong>Question this prototype tests</strong><br />Can an analyst submit an asynchronous AI review through a temporary free tunnel, then apply a recommendation to a separate To-Be scenario without changing As-Is?</div>
+        <div><strong>Question this prototype tests</strong><br />Can a deterministic signal produce one constrained local-model proposal, pass schema and policy checks, and be applied to a separate To-Be scenario without leaving the machine or changing As-Is?</div>
       </section>
 
       <div className="layout">
@@ -260,7 +327,7 @@ export function App() {
               <div><div className="eyebrow">01 · INPUT</div><h2>Choose a process</h2></div>
               <span className={`format-pill ${document ? "active" : ""}`}>{document ? document.format.toUpperCase() : "No file"}</span>
             </div>
-            <p className="muted">The file stays in this browser until you confirm the AI disclosure. JSON uses the supplied MVP fields; BPMN/XML is sent as text for analysis.</p>
+            <p className="muted">The file stays in this browser until you run analysis. Local mode uses the supplied JSON metrics; BPMN/XML remains available through the optional Colab path.</p>
             <label className="file-drop">
               <input type="file" accept=".json,.bpmn,.xml,application/json,application/xml,text/xml" onChange={(event) => void onFile(event.target.files?.[0])} />
               <span className="upload-icon">↑</span>
@@ -277,12 +344,14 @@ export function App() {
               <div><div className="eyebrow">02 · ANALYSIS</div><h2>AI findings</h2></div>
               <span className={`job-pill ${jobQuery.data?.status ?? "idle"}`}>{jobQuery.data?.status ?? (analyzeMutation.isPending ? "submitting" : "idle")}</span>
             </div>
-            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>Findings will appear here</strong><span>Save a Colab session, choose a process, then run the disclosed AI analysis.</span></div>}
-            {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>AirLLM is reviewing the process</strong><span>The notebook loads the model on the first request. This may take a few minutes.</span></div></div>}
-            {jobQuery.isError && <div className="error-box"><strong>Could not reach the Colab session.</strong><span>{jobQuery.error.message}</span><small>Confirm the notebook cell is still running and update the URL if the session restarted.</small></div>}
+            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>Findings will appear here</strong><span>Start the local model or save a Colab session, choose a process, then run analysis.</span></div>}
+            {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>{mode === "local" ? "The local model is reviewing the process" : "AirLLM is reviewing the process"}</strong><span>{mode === "local" ? "Each diagnostic signal gets its own structured request. The first call may load the model." : "The notebook loads the model on the first request. This may take a few minutes."}</span></div></div>}
+            {jobQuery.isError && <div className="error-box"><strong>Could not read the analysis job.</strong><span>{jobQuery.error.message}</span><small>The backend may have restarted; jobs live in memory only.</small></div>}
             {jobQuery.data?.status === "failed" && <div className="error-box"><strong>The AI job failed.</strong><span>{jobQuery.data.error}</span><small>Local process data and the To-Be scenario are still available.</small></div>}
             {result && <>
               <div className="analysis-summary"><span className="summary-icon">✦</span><p>{result.summary}</p></div>
+              {result.isOptimal && <div className="optimal-state"><strong>Optimal</strong><span>No material change is proposed. This result did not call the local model.</span></div>}
+              {result.warnings && result.warnings.length > 0 && <div className="warning-box"><strong>Manual review needed</strong>{result.warnings.map((warning) => <span key={warning}>{warning}</span>)}</div>}
               <h3 className="subhead">Process signals <span>{result.issues.length}</span></h3>
               {result.issues.length === 0 && <p className="muted">No material issues were returned for this process.</p>}
               <div className="issue-list">{result.issues.map((issue) => <article className="issue-card" key={issue.id}>
@@ -295,15 +364,17 @@ export function App() {
                 const step = process?.steps.find((item) => item.step_id === recommendation.stepId)
                 const violatesPolicy = step?.automation_policy === "manual_only" && !["manual", "none"].includes(recommendation.technology)
                 const missingHumanControl = step?.automation_policy === "human_review" && recommendation.technology !== "manual" && recommendation.technology !== "none" && !recommendation.humanControl
-                return <article className="recommendation-card" key={recommendation.id}>
+                const needsManualReview = recommendation.needsManualReview === true
+                return <article className={`recommendation-card ${needsManualReview ? "manual-review" : ""}`} key={recommendation.id}>
                   <div className="rec-heading"><span className="rec-icon">↗</span><div><span className="eyebrow">{recommendation.methodName}</span><h3>{step?.name ?? recommendation.stepId}</h3></div><span className="technology-tag">{technologies.find((item) => item.value === recommendation.technology)?.label}</span></div>
                   <p>{recommendation.rationale}</p>
                   <div className="rec-meta"><strong>Limit</strong><span>{recommendation.limitation}</span></div>
                   {recommendation.humanControl && <div className="rec-meta"><strong>Human control</strong><span>{recommendation.humanControl}</span></div>}
-                  {violatesPolicy && <p className="error-text">This conflicts with the step’s manual_only policy and cannot be applied.</p>}
+                  {needsManualReview && <p className="error-text">The model did not produce a valid proposal after the allowed retries. This safe no-change fallback needs a human decision.</p>}
+                  {violatesPolicy && <p className="error-text">This conflicts with the step's manual_only policy and cannot be applied.</p>}
                   {missingHumanControl && <p className="error-text">Add a concrete human check before applying this human_review recommendation.</p>}
-                  <button className="apply-button" disabled={!step || violatesPolicy || missingHumanControl} onClick={() => applyRecommendation(recommendation)}>
-                    {overrides[recommendation.stepId]?.technology === recommendation.technology && overrides[recommendation.stepId]?.rationale.startsWith(recommendation.methodName) ? "Applied to To-Be" : "Apply to To-Be"}
+                  <button className="apply-button" disabled={!step || needsManualReview || violatesPolicy || missingHumanControl} onClick={() => applyRecommendation(recommendation)}>
+                    {needsManualReview ? "Needs manual review" : overrides[recommendation.stepId]?.technology === recommendation.technology && overrides[recommendation.stepId]?.rationale.startsWith(recommendation.methodName) ? "Applied to To-Be" : "Apply to To-Be"}
                   </button>
                 </article>
               })}</div>
@@ -313,7 +384,24 @@ export function App() {
 
         <aside className="side-column">
           <section className="panel connection-panel">
-            <div className="section-heading"><div><div className="eyebrow">COLAB SESSION</div><h2>AI connection</h2></div><span className={`connection-indicator ${tunnelUrl && (sessionToken.trim() || tokenConfigured) ? "configured" : ""}`} /></div>
+            <div className="section-heading"><div><div className="eyebrow">AI CONNECTION</div><h2>{mode === "local" ? "Local model" : "Colab tunnel"}</h2></div><span className={`connection-indicator ${(mode === "local" ? localStatusQuery.data?.reachable : tunnelUrl && (sessionToken.trim() || tokenConfigured)) ? "configured" : ""}`} /></div>
+            <div className="mode-toggle">
+              <button className={mode === "local" ? "active" : ""} onClick={() => switchMode("local")}>Local model</button>
+              <button className={mode === "tunnel" ? "active" : ""} onClick={() => switchMode("tunnel")}>Colab tunnel</button>
+            </div>
+            {modeError && <p className="error-text">{modeError}</p>}
+            {mode === "local" ? <>
+              <div className={`local-card ${localStatusQuery.data?.reachable ? "ready" : ""}`}>
+                <span className="local-dot" />
+                <div>
+                  <strong>{localStatusQuery.data?.reachable ? "Local endpoint reachable" : localStatusQuery.isLoading ? "Checking local model..." : "Local model is not reachable"}</strong>
+                  <span>{configQuery.data?.local.model ?? "qwen2.5-coder:14b"} · {configQuery.data?.local.baseUrl ?? "http://127.0.0.1:11434/v1"}</span>
+                </div>
+              </div>
+              {localStatusQuery.data?.reachable && localStatusQuery.data.modelAvailable === false && <p className="error-text">The endpoint is up, but the configured model is not listed. Pull it before running analysis.</p>}
+              {localStatusQuery.data?.error && <p className="error-text">{localStatusQuery.data.error}</p>}
+              <div className="connection-note"><span>i</span><p>Start the endpoint with <code>bun run llm:start</code> (or <code>ollama serve</code>) and pull the configured model. The process stays on this machine.</p></div>
+            </> : <>
             <label className="field-label" htmlFor="tunnel-url">Quick Tunnel URL</label>
             <input id="tunnel-url" className="text-input" placeholder="https://words.trycloudflare.com" value={tunnelUrl} onChange={(event) => setTunnelUrl(event.target.value)} />
             <label className="field-label" htmlFor="session-token">One-session token</label>
@@ -322,12 +410,13 @@ export function App() {
             {configMutation.isError && <p className="error-text">{configMutation.error.message}</p>}
             {configMutation.isSuccess && <p className="success-text">Session settings saved in memory.</p>}
             <div className="connection-note"><span>i</span><p>Colab prints a new URL and token each session. Keep its notebook cell running while you analyze.</p></div>
+            </>}
           </section>
 
           <section className="panel action-panel">
             <div className="eyebrow">READY WHEN YOU ARE</div>
             <h2>Run AI analysis</h2>
-            <p className="muted">A background job starts in Colab. This app checks status every four seconds.</p>
+            <p className="muted">{mode === "local" ? "A background job runs against the local model. This app checks status every four seconds." : "A background job starts in Colab. This app checks status every four seconds."}</p>
             <button className="primary-button full" disabled={!canSend} onClick={() => setDisclosureOpen(true)}>
               {analyzeMutation.isPending ? "Submitting…" : "Review disclosure & analyze"}<span>→</span>
             </button>
@@ -375,16 +464,21 @@ export function App() {
         </aside>
       </div>
 
-      <footer>Prototype path · local TypeScript app → Cloudflare Quick Tunnel → Google Colab · no results are persisted</footer>
+      <footer>{mode === "local" ? "Prototype path — local TypeScript app → local OpenAI-compatible model → no results are persisted" : "Prototype path — local TypeScript app → Cloudflare Quick Tunnel → Google Colab → no results are persisted"}</footer>
 
       {disclosureOpen && document && <div className="modal-backdrop" role="presentation">
         <section className="disclosure-modal" role="dialog" aria-modal="true" aria-labelledby="disclosure-title">
           <div className="modal-icon">!</div>
-          <div className="eyebrow">EXTERNAL AI ANALYSIS</div>
-          <h2 id="disclosure-title">This process will leave your local app.</h2>
-          <p>The complete contents of <strong>{document.fileName}</strong> will be sent over HTTPS through Cloudflare to the external Google Colab notebook session configured above. The Colab job and result are held in memory until that session ends.</p>
-          <p className="modal-warning">Anyone who obtains the temporary tunnel URL and session token can call that notebook while it is running. Use synthetic or approved data for this prototype.</p>
-          <div className="modal-actions"><button className="secondary-button" onClick={() => setDisclosureOpen(false)}>Cancel</button><button className="primary-button" onClick={() => { setDisclosureOpen(false); analyzeMutation.mutate(document) }}>Send process for analysis <span>→</span></button></div>
+          <div className="eyebrow">{mode === "local" ? "LOCAL AI ANALYSIS" : "EXTERNAL AI ANALYSIS"}</div>
+          <h2 id="disclosure-title">{mode === "local" ? "The process stays on this machine." : "This process will leave your local app."}</h2>
+          {mode === "local" ? <>
+            <p>The complete contents of <strong>{document.fileName}</strong> will be sent to the local OpenAI-compatible endpoint at <strong>{configQuery.data?.local.baseUrl ?? "http://127.0.0.1:11434/v1"}</strong> using <strong>{configQuery.data?.local.model ?? "qwen2.5-coder:14b"}</strong>. This app does not send it to a cloud AI service.</p>
+            <p className="modal-warning">The endpoint and model are chosen by whoever runs this prototype. Use only a model and machine you trust, and use synthetic or approved data.</p>
+          </> : <>
+            <p>The complete contents of <strong>{document.fileName}</strong> will be sent over HTTPS through Cloudflare to the external Google Colab notebook session configured above. The Colab job and result are held in memory until that session ends.</p>
+            <p className="modal-warning">Anyone who obtains the temporary tunnel URL and session token can call that notebook while it is running. Use synthetic or approved data for this prototype.</p>
+          </>}
+          <div className="modal-actions"><button className="secondary-button" onClick={() => setDisclosureOpen(false)}>Cancel</button><button className="primary-button" onClick={() => { setDisclosureOpen(false); analyzeMutation.mutate(document) }}>{mode === "local" ? "Analyze locally" : "Send process for analysis"} <span>→</span></button></div>
         </section>
       </div>}
     </main>
