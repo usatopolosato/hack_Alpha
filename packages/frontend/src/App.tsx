@@ -158,6 +158,7 @@ export function App() {
   const [process, setProcess] = useState<ProcessModel | null>(null)
   const [overrides, setOverrides] = useState<Overrides>({})
   const [jobId, setJobId] = useState<string | null>(null)
+  const [auditResult, setAuditResult] = useState<AnalysisResult | null>(null)
   const [disclosureOpen, setDisclosureOpen] = useState(false)
   const [notice, setNotice] = useState("Choose a JSON or BPMN file to begin.")
   const [fileError, setFileError] = useState("")
@@ -225,8 +226,21 @@ export function App() {
       body: JSON.stringify(input)
     }),
     onSuccess: ({ job_id }) => {
+      setAuditResult(null)
       setJobId(job_id)
       setNotice(`Analysis job ${job_id} submitted. Results are checked every four seconds.`)
+    }
+  })
+
+  const auditMutation = useMutation({
+    mutationFn: (input: ProcessDocument) => api<AnalysisResult>("/api/ai/diagnose", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }),
+    onSuccess: (data) => {
+      setJobId(null)
+      setAuditResult(data)
+      setNotice("Deterministic audit completed locally. No AI model was called.")
     }
   })
 
@@ -246,6 +260,7 @@ export function App() {
     if (!file) return
     setFileError("")
     setJobId(null)
+    setAuditResult(null)
     try {
       const content = await file.text()
       if (content.length > 100_000) throw new Error("For this prototype, process files must be at most 100,000 characters.")
@@ -272,7 +287,7 @@ export function App() {
     }
   }
 
-  const result = jobQuery.data?.status === "completed" ? jobQuery.data.result : undefined
+  const result = jobQuery.data?.status === "completed" ? jobQuery.data.result : auditResult ?? undefined
   const asIsTotals = useMemo(() => process?.hasJsonMetrics && process.monthly_volume !== undefined && process.hourly_cost_rub !== undefined
     ? getTotals(process.steps, Object.fromEntries(process.steps.map((step) => [step.step_id, { processingMin: step.processing_min ?? 0, waitingMin: step.waiting_min ?? 0 } as Override])), process.monthly_volume, process.hourly_cost_rub)
     : null, [process])
@@ -341,10 +356,10 @@ export function App() {
 
           <section className="panel result-panel">
             <div className="section-heading">
-              <div><div className="eyebrow">02 · ANALYSIS</div><h2>AI findings</h2></div>
-              <span className={`job-pill ${jobQuery.data?.status ?? "idle"}`}>{jobQuery.data?.status ?? (analyzeMutation.isPending ? "submitting" : "idle")}</span>
+              <div><div className="eyebrow">02 · ANALYSIS</div><h2>Audit findings</h2></div>
+              <span className={`job-pill ${jobQuery.data?.status ?? (auditMutation.isPending ? "pending" : "idle")}`}>{jobQuery.data?.status ?? (analyzeMutation.isPending ? "submitting" : auditMutation.isPending ? "running" : auditResult ? "deterministic" : "idle")}</span>
             </div>
-            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>Findings will appear here</strong><span>Start the local model or save a Colab session, choose a process, then run analysis.</span></div>}
+            {!result && !jobQuery.isFetching && <div className="empty-state"><div className="empty-symbol">✳</div><strong>Findings will appear here</strong><span>Run a deterministic audit without AI, or start the local model / Colab session for proposals.</span></div>}
             {jobQuery.data?.status === "pending" && <div className="pending-state"><span className="spinner" /><div><strong>{mode === "local" ? "The local model is reviewing the process" : "AirLLM is reviewing the process"}</strong><span>{mode === "local" ? "Each diagnostic signal gets its own structured request. The first call may load the model." : "The notebook loads the model on the first request. This may take a few minutes."}</span></div></div>}
             {jobQuery.isError && <div className="error-box"><strong>Could not read the analysis job.</strong><span>{jobQuery.error.message}</span><small>The backend may have restarted; jobs live in memory only.</small></div>}
             {jobQuery.data?.status === "failed" && <div className="error-box"><strong>The AI job failed.</strong><span>{jobQuery.data.error}</span><small>Local process data and the To-Be scenario are still available.</small></div>}
@@ -417,6 +432,10 @@ export function App() {
             <div className="eyebrow">READY WHEN YOU ARE</div>
             <h2>Run AI analysis</h2>
             <p className="muted">{mode === "local" ? "A background job runs against the local model. This app checks status every four seconds." : "A background job starts in Colab. This app checks status every four seconds."}</p>
+            <button className="secondary-button full" disabled={!document || auditMutation.isPending} onClick={() => document && auditMutation.mutate(document)}>
+              {auditMutation.isPending ? "Auditing…" : "Run deterministic audit (no AI)"}<span>→</span>
+            </button>
+            {auditMutation.isError && <p className="error-text">{auditMutation.error.message}</p>}
             <button className="primary-button full" disabled={!canSend} onClick={() => setDisclosureOpen(true)}>
               {analyzeMutation.isPending ? "Submitting…" : "Review disclosure & analyze"}<span>→</span>
             </button>
