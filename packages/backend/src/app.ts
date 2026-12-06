@@ -4,7 +4,8 @@ import {
   AnalyzeRequestSchema,
   SetAiModeSchema,
   TunnelConfigSchema,
-  type AiMode
+  type AiMode,
+  type AnalysisResult
 } from "./contracts.js"
 import {
   InvalidTunnelUrl,
@@ -16,7 +17,13 @@ import {
 } from "./tunnel-client.js"
 import { createLlmClient, type LlmClient, type LlmConfig } from "./local/llm-client.js"
 import { createLocalJobService } from "./local/job-service.js"
-import { decodeProcess, InvalidProcessError, type AuditThresholds } from "./local/process.js"
+import {
+  decodeProcess,
+  diagnose,
+  DEFAULT_AUDIT_THRESHOLDS,
+  InvalidProcessError,
+  type AuditThresholds
+} from "./local/process.js"
 
 const HOST = "127.0.0.1"
 const PORT = Number(process.env.BACKEND_PORT ?? 3001)
@@ -104,6 +111,52 @@ const localAnalysisPath = async (
   return send(res, 202, accepted)
 }
 
+const signalTitle = (code: "HIGH_WAITING" | "HIGH_LABOR" | "HIGH_ERROR_RATE"): string => {
+  if (code === "HIGH_WAITING") return "High waiting time"
+  if (code === "HIGH_LABOR") return "High share of active work"
+  return "Elevated error rate"
+}
+
+const deterministicAudit = (body: unknown, thresholds: AuditThresholds): AnalysisResult => {
+  const input = Schema.decodeUnknownSync(AnalyzeRequestSchema)(body)
+  if (input.format !== "json") {
+    throw new InvalidProcessError(
+      "Deterministic audit needs a JSON process with timing fields. BPMN stays available through the optional AI path."
+    )
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(input.content)
+  } catch {
+    throw new InvalidProcessError("The uploaded process is not valid JSON.")
+  }
+
+  const process = decodeProcess(parsed)
+  const signals = diagnose(process, thresholds)
+  const stepCount = new Set(signals.map((signal) => signal.stepId)).size
+  const issues = signals.map((signal) => ({
+    id: `local-${signal.stepId}-${signal.code.toLowerCase()}`,
+    title: `${signalTitle(signal.code)} at "${signal.stepName}"`,
+    severity: signal.severity,
+    stepId: signal.stepId,
+    signal: `${signal.code}: ${signal.evidence}`,
+    evidence: signal.evidence
+  }))
+
+  return {
+    summary:
+      signals.length === 0
+        ? `No material changes are proposed for "${process.name}": no step crossed the configured waiting, active-work, or error-rate thresholds. This is a valid outcome.`
+        : `Deterministic audit of "${process.name}" found ${signals.length} signal${signals.length === 1 ? "" : "s"} across ${stepCount} step${stepCount === 1 ? "" : "s"}. No AI model was called; proposals need the local model or analyst input.`,
+    issues,
+    recommendations: [],
+    isOptimal: signals.length === 0,
+    provider: "deterministic",
+    model: "none"
+  }
+}
+
 export const createAiServer = (options: CreateAiServerOptions = {}) => {
   const llm = options.llmClient ?? createLlmClient(options.llmConfig)
   const retriesFromEnv = Number(process.env.LLM_MAX_RETRIES ?? 3)
@@ -154,6 +207,15 @@ export const createAiServer = (options: CreateAiServerOptions = {}) => {
 
     if (req.method === "GET" && url.pathname === "/api/ai/local/status") {
       return send(res, 200, await local.probe())
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/ai/diagnose") {
+      try {
+        const thresholds = options.thresholds ?? DEFAULT_AUDIT_THRESHOLDS
+        return send(res, 200, deterministicAudit(await readJson(req), thresholds))
+      } catch (error) {
+        return reportError(res, error)
+      }
     }
 
     if (req.method === "POST" && url.pathname === "/api/ai/analyze") {
